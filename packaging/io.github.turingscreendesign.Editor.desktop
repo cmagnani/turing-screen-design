@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Turing Screen Design
+Comment=Create themes for Turing Smart Screen Python
+Comment[de]=Designs für Turing Smart Screen Python erstellen
+Comment[es]=Crea temas para Turing Smart Screen Python
+Comment[fr]=Créer des thèmes pour Turing Smart Screen Python
+Exec=turing-screen-design
+Icon=video-display
+Terminal=false
+Categories=Graphics;
+StartupNotify=true

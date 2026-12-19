@@ -1,0 +1,733 @@
+// Translations are ordered English, French, German, Spanish.
+catalog! {
+    Settings => "Settings", "Paramètres", "Einstellungen", "Ajustes";
+    SaveSettings => "Save", "Enregistrer", "Speichern", "Guardar";
+    SettingsSaveError =>
+        "Could not save settings. {error}",
+        "Impossible d’enregistrer les paramètres. {error}",
+        "Die Einstellungen konnten nicht gespeichert werden. {error}",
+        "No se pudieron guardar los ajustes. {error}";
+    SettingsHelp =>
+        "Language changes take effect next time you start the editor. The screen defaults apply to new projects.",
+        "La langue change au prochain lancement. La taille et l’orientation par défaut s’appliquent aux nouveaux projets.",
+        "Sprachänderungen werden beim nächsten Start wirksam. Die Bildschirmvorgaben gelten für neue Projekte.",
+        "El cambio de idioma se aplica al volver a iniciar el editor. Los valores de pantalla se aplican a los proyectos nuevos.";
+    Language => "Language", "Langue", "Sprache", "Idioma";
+    SystemLanguage => "System default", "Langue du système", "Systemsprache", "Idioma del sistema";
+    DefaultScreen =>
+        "Default screen size",
+        "Taille d’écran par défaut",
+        "Standardbildschirmgröße",
+        "Tamaño de pantalla predeterminado";
+    DefaultOrientation =>
+        "Default orientation",
+        "Orientation par défaut",
+        "Standardausrichtung",
+        "Orientación predeterminada";
+    Clay => "Clay", "Argile", "Ton", "Arcilla";
+    Sage => "Sage", "Sauge", "Salbei", "Salvia";
+    Slate => "Slate", "Ardoise", "Schiefer", "Pizarra";
+    ZoomPercent => "{percent}%", "{percent} %", "{percent} %", "{percent} %";
+    DateSample => "Sep 6, 2023", "6 sept. 2023", "06.09.2023", "6 sept. 2023";
+    DateFitting => "Sep 28, 2023", "28 sept. 2023", "28.09.2023", "28 sept. 2023";
+    UptimeSample => "49 days, 16:47:16", "49 j, 16:47:16", "49 Tage, 16:47:16", "49 días, 16:47:16";
+    UptimeFitting => "999 days, 23:59:59", "999 j, 23:59:59", "999 Tage, 23:59:59", "999 días, 23:59:59";
+    Saving => "Saving…", "Enregistrement…", "Wird gespeichert …", "Guardando…";
+    CopySaved => "Copy saved", "Copie enregistrée", "Kopie gespeichert", "Copia guardada";
+    Saved => "Saved", "Enregistré", "Gespeichert", "Guardado";
+    SaveFailed => "Save failed", "Enregistrement impossible", "Speichern fehlgeschlagen", "No se pudo guardar";
+    CurrentProjectUnsaved =>
+        "The current project could not be saved.",
+        "Le projet actuel n’a pas pu être sauvegardé.",
+        "Das aktuelle Projekt konnte nicht gespeichert werden.",
+        "No se pudo guardar el proyecto actual.";
+    NewProject => "New project", "Nouveau projet", "Neues Projekt", "Nuevo proyecto";
+    ProjectOpened => "Project opened.", "Projet ouvert.", "Projekt geöffnet.", "Proyecto abierto.";
+    ThemeImported =>
+        "Theme imported into a new project.",
+        "Thème importé dans un nouveau projet.",
+        "Das Design wurde in ein neues Projekt importiert.",
+        "El tema se importó en un proyecto nuevo.";
+    ChooseExportFolder =>
+        "Choose a folder for the exported theme.",
+        "Choisissez un dossier pour exporter le thème.",
+        "Wählen Sie einen Ordner für das exportierte Design.",
+        "Elige una carpeta para exportar el tema.";
+    BackgroundLoaded => "Background loaded.", "Fond chargé.", "Hintergrund geladen.", "Fondo cargado.";
+    ChangeUndone => "Change undone.", "Modification annulée.", "Änderung rückgängig gemacht.", "Cambio deshecho.";
+    Background => "Background", "Fond", "Hintergrund", "Fondo";
+    EmptyLayers =>
+        "Items on the canvas appear here.",
+        "Les éléments placés apparaissent ici.",
+        "Elemente auf der Arbeitsfläche werden hier angezeigt.",
+        "Aquí aparecen los elementos del lienzo.";
+    MultiSelection =>
+        "Multiple selection (Ctrl+click)",
+        "Sélection multiple (Ctrl+clic)",
+        "Mehrfachauswahl (Strg+Klick)",
+        "Selección múltiple (Ctrl+clic)";
+    UnlockAspect =>
+        "Unlock aspect ratio",
+        "Déverrouiller les proportions",
+        "Seitenverhältnis entsperren",
+        "Desbloquear la relación de aspecto";
+    LockAspect =>
+        "Lock aspect ratio",
+        "Verrouiller les proportions",
+        "Seitenverhältnis sperren",
+        "Bloquear la relación de aspecto";
+    EnterPixelInteger =>
+        "Enter a whole number of pixels.",
+        "Saisissez un nombre entier de pixels.",
+        "Geben Sie eine ganze Anzahl von Pixeln ein.",
+        "Introduce un número entero de píxeles.";
+    LayerDeleted => "Layer deleted.", "Calque supprimé.", "Ebene gelöscht.", "Capa eliminada.";
+    SelectionDeleted => "Selection deleted.", "Sélection supprimée.", "Auswahl gelöscht.", "Selección eliminada.";
+    SelectionDuplicated =>
+        "Selection duplicated.",
+        "Sélection dupliquée.",
+        "Auswahl dupliziert.",
+        "Selección duplicada.";
+    DropInside =>
+        "Drop the item inside the screen.",
+        "Déposez l’élément à l’intérieur de l’écran.",
+        "Legen Sie das Element innerhalb des Bildschirms ab.",
+        "Suelta el elemento dentro de la pantalla.";
+    Label => "Label", "Libellé", "Beschriftung", "Etiqueta";
+    DropColor =>
+        "Drop the color on an item.",
+        "Déposez la couleur sur un élément.",
+        "Legen Sie die Farbe auf einem Element ab.",
+        "Suelta el color sobre un elemento.";
+    DropStyleOnMetric =>
+        "Drop the style on a metric.",
+        "Déposez le style sur un bloc de mesure.",
+        "Legen Sie den Stil auf einem Messwertblock ab.",
+        "Suelta el estilo sobre un bloque de medición.";
+    DropLayerInList =>
+        "Drop the layer in the layer list.",
+        "Déposez le calque dans la liste des calques.",
+        "Legen Sie die Ebene in der Ebenenliste ab.",
+        "Suelta la capa en la lista de capas.";
+    ScreenSize => "Screen size", "Taille de l’écran", "Bildschirmgröße", "Tamaño de pantalla";
+    Portrait => "Portrait", "Portrait", "Hochformat", "Vertical";
+    Landscape => "Landscape", "Paysage", "Querformat", "Horizontal";
+    ScreenOrientation =>
+        "Screen orientation",
+        "Orientation de l’écran",
+        "Bildschirmausrichtung",
+        "Orientación de pantalla";
+    ZoomTooltip =>
+        "Zoom level · Ctrl + mouse wheel",
+        "Niveau de zoom · Ctrl + molette",
+        "Zoomstufe · Strg + Mausrad",
+        "Nivel de zoom · Ctrl + rueda del ratón";
+    Distribute => "Distribute", "Répartir", "Verteilen", "Distribuir";
+    DistributeHelp =>
+        "Distribute at least three items along one axis",
+        "Répartir au moins trois objets sur un axe",
+        "Mindestens drei Elemente auf einer Achse verteilen",
+        "Distribuir al menos tres elementos en un eje";
+    Undo => "Undo", "Annuler", "Rückgängig", "Deshacer";
+    UndoHelp =>
+        "Undo the last change (Ctrl+Z)",
+        "Annuler la dernière modification (Ctrl+Z)",
+        "Letzte Änderung rückgängig machen (Strg+Z)",
+        "Deshacer el último cambio (Ctrl+Z)";
+    Export => "Export", "Exporter", "Exportieren", "Exportar";
+    ExportHelp =>
+        "Click or drop a folder to export the theme",
+        "Cliquez ou déposez un dossier pour exporter le thème",
+        "Klicken Sie hier oder legen Sie einen Ordner ab, um das Design zu exportieren",
+        "Haz clic o suelta una carpeta para exportar el tema";
+    Open => "Open", "Ouvrir", "Öffnen", "Abrir";
+    OpenHelp =>
+        "Load a theme or reopen a project",
+        "Charger un thème ou rouvrir un projet",
+        "Ein Design laden oder ein Projekt erneut öffnen",
+        "Cargar un tema o reabrir un proyecto";
+    Fit => "Fit", "Ajuster", "Einpassen", "Ajustar";
+    FitHelp =>
+        "Show the entire theme · Ctrl + mouse wheel to zoom",
+        "Afficher tout le thème · Ctrl + molette pour zoomer",
+        "Das ganze Design anzeigen · Zoomen mit Strg + Mausrad",
+        "Ver todo el tema · Ctrl + rueda del ratón para hacer zoom";
+    ProjectsFolder => "Projects folder", "Dossier des projets", "Projektordner", "Carpeta de proyectos";
+    ProjectUnsaved =>
+        "The project could not be saved.",
+        "Le projet n’a pas pu être sauvegardé.",
+        "Das Projekt konnte nicht gespeichert werden.",
+        "No se pudo guardar el proyecto.";
+    UnsavedQuestion =>
+        "Return to the project or close and lose the latest changes?",
+        "Revenir au projet ou fermer et perdre les dernières modifications ?",
+        "Zum Projekt zurückkehren oder schließen und die letzten Änderungen verwerfen?",
+        "¿Volver al proyecto o cerrar y perder los últimos cambios?";
+    ReturnToProject => "Return to project", "Revenir au projet", "Zum Projekt zurückkehren", "Volver al proyecto";
+    CloseWithoutSaving =>
+        "Close without saving",
+        "Fermer sans sauvegarder",
+        "Ohne Speichern schließen",
+        "Cerrar sin guardar";
+    OpenThemeOrProject =>
+        "Open a theme or project",
+        "Charger un thème ou un projet",
+        "Design oder Projekt öffnen",
+        "Abrir un tema o un proyecto";
+    ChooseBackground =>
+        "Choose a background image",
+        "Choisir une image de fond",
+        "Hintergrundbild auswählen",
+        "Elegir una imagen de fondo";
+    UseImage => "Use image", "Utiliser", "Bild verwenden", "Usar imagen";
+    SelectExportFolder =>
+        "Select an export folder",
+        "Choisir le dossier d’export",
+        "Exportordner auswählen",
+        "Elegir la carpeta de exportación";
+    ThemeProjectFilter =>
+        "Turing themes and projects",
+        "Thèmes et projets Turing",
+        "Turing-Designs und -Projekte",
+        "Temas y proyectos de Turing";
+    ImageFilter => "PNG and JPEG images", "Images PNG et JPEG", "PNG- und JPEG-Bilder", "Imágenes PNG y JPEG";
+    ChooseLocalPath =>
+        "Select a local path.",
+        "Sélectionnez un chemin local.",
+        "Wählen Sie einen lokalen Pfad.",
+        "Selecciona una ruta local.";
+    Colors => "Colors", "Couleurs", "Farben", "Colores";
+    ColorTheme =>
+        "Interface color theme",
+        "Thème de couleur de l’interface",
+        "Farbschema der Oberfläche",
+        "Tema de color de la interfaz";
+    DraggableBlocks =>
+        "Drag blocks onto the canvas",
+        "Blocs à glisser",
+        "Blöcke zum Ziehen",
+        "Bloques para arrastrar";
+    Essentials => "Essentials", "Essentiels", "Grundlagen", "Esenciales";
+    CpuAndGpu => "CPU and GPU", "CPU et GPU", "CPU und GPU", "CPU y GPU";
+    MemoryAndDisk => "Memory and disk", "Mémoire et disque", "Speicher und Laufwerk", "Memoria y disco";
+    Network => "Network", "Réseau", "Netzwerk", "Red";
+    DateAndTime => "Date and time", "Date et heure", "Datum und Uhrzeit", "Fecha y hora";
+    BlockCategory => "Block category", "Catégorie des blocs", "Blockkategorie", "Categoría de bloques";
+    BackgroundHelp =>
+        "Choose an image or drop it on the canvas",
+        "Choisissez une image ou déposez-la sur le canevas",
+        "Wählen Sie ein Bild aus oder legen Sie es auf der Arbeitsfläche ab",
+        "Elige una imagen o suéltala en el lienzo";
+    Layers => "Layers", "Calques", "Ebenen", "Capas";
+    DropToDelete =>
+        "Drop a layer to delete it",
+        "Déposer un calque à supprimer",
+        "Ebene zum Löschen hier ablegen",
+        "Suelta una capa para eliminarla";
+    Appearance => "Appearance", "Apparence", "Darstellung", "Apariencia";
+    DropMetricStyle =>
+        "Drag this style onto a metric",
+        "Glissez ce style sur un bloc de mesure",
+        "Ziehen Sie diesen Stil auf einen Messwertblock",
+        "Arrastra este estilo sobre un bloque de medición";
+    White => "White", "Blanc", "Weiß", "Blanco";
+    Blue => "Blue", "Bleu", "Blau", "Azul";
+    Mint => "Mint", "Menthe", "Minze", "Menta";
+    Gold => "Gold", "Or", "Gold", "Oro";
+    Pink => "Pink", "Rose", "Rosa", "Rosa";
+    Geometry => "Geometry (px)", "Géométrie (px)", "Geometrie (px)", "Geometría (px)";
+    Align => "Align", "Aligner", "Ausrichten", "Alinear";
+    AlignLeft => "Align left", "Aligner à gauche", "Links ausrichten", "Alinear a la izquierda";
+    CenterHorizontally =>
+        "Center horizontally",
+        "Centrer horizontalement",
+        "Horizontal zentrieren",
+        "Centrar horizontalmente";
+    AlignRight => "Align right", "Aligner à droite", "Rechts ausrichten", "Alinear a la derecha";
+    AlignTop => "Align top", "Aligner en haut", "Oben ausrichten", "Alinear arriba";
+    CenterVertically => "Center vertically", "Centrer verticalement", "Vertikal zentrieren", "Centrar verticalmente";
+    AlignBottom => "Align bottom", "Aligner en bas", "Unten ausrichten", "Alinear abajo";
+    SameSize => "Match size", "Même taille", "Gleiche Größe", "Igualar tamaño";
+    CopyWidth => "Match width", "Copier la largeur", "Breite angleichen", "Igualar anchura";
+    CopyHeight => "Match height", "Copier la hauteur", "Höhe angleichen", "Igualar altura";
+    CopySize =>
+        "Match width and height",
+        "Copier les deux dimensions",
+        "Breite und Höhe angleichen",
+        "Igualar anchura y altura";
+    Horizontally => "Horizontally", "Horizontalement", "Horizontal", "Horizontalmente";
+    Vertically => "Vertically", "Verticalement", "Vertikal", "Verticalmente";
+    GroupObjects => "Group", "Grouper", "Gruppieren", "Agrupar";
+    Ungroup => "Ungroup", "Dégrouper", "Gruppierung aufheben", "Desagrupar";
+    Group => "Group", "Groupe", "Gruppe", "Grupo";
+    Canvas => "Canvas", "Canevas", "Arbeitsfläche", "Lienzo";
+    SimulatedPreview => "Simulated preview", "Aperçu simulé", "Simulierte Vorschau", "Vista previa simulada";
+    DropImageOrItem =>
+        "Drop an image or item",
+        "Déposez une image ou un élément",
+        "Ein Bild oder Element hier ablegen",
+        "Suelta una imagen o un elemento";
+    CanvasClosed =>
+        "The canvas was closed.",
+        "Le canevas a été fermé.",
+        "Die Arbeitsfläche wurde geschlossen.",
+        "Se cerró el lienzo.";
+    DropFileInside =>
+        "Drop the file inside the screen.",
+        "Déposez le fichier à l’intérieur de l’écran.",
+        "Legen Sie die Datei innerhalb des Bildschirms ab.",
+        "Suelta el archivo dentro de la pantalla.";
+    LabelLoaded => "Label loaded.", "Libellé chargé.", "Beschriftung geladen.", "Etiqueta cargada.";
+    NoDroppedPath =>
+        "The file manager did not provide a path.",
+        "Le gestionnaire de fichiers n’a pas transmis le chemin.",
+        "Die Dateiverwaltung hat keinen Pfad übermittelt.",
+        "El gestor de archivos no proporcionó una ruta.";
+    DropTooLarge =>
+        "The drop is too large. Drop one file or folder.",
+        "Le dépôt est trop volumineux. Déposez un seul fichier ou dossier.",
+        "Die abgelegten Daten sind zu groß. Legen Sie eine einzelne Datei oder einen Ordner ab.",
+        "Los datos soltados son demasiado grandes. Suelta un solo archivo o una sola carpeta.";
+    UnreadableDrop =>
+        "The drop does not contain a readable path.",
+        "Le dépôt ne contient pas de chemin lisible.",
+        "Die abgelegten Daten enthalten keinen lesbaren Pfad.",
+        "Los datos soltados no contienen una ruta legible.";
+    DropOneFile =>
+        "Drop one file or folder at a time.",
+        "Déposez un seul fichier ou dossier à la fois.",
+        "Legen Sie jeweils nur eine Datei oder einen Ordner ab.",
+        "Suelta un solo archivo o una sola carpeta cada vez.";
+    DropLocalFile =>
+        "The file or folder must be on a local disk.",
+        "Le fichier ou dossier doit se trouver sur le disque local.",
+        "Die Datei oder der Ordner muss sich auf einem lokalen Datenträger befinden.",
+        "El archivo o la carpeta debe estar en un disco local.";
+    InvalidBackgroundGeometry =>
+        "The background geometry is invalid.",
+        "La géométrie du fond est invalide.",
+        "Die Geometrie des Hintergrunds ist ungültig.",
+        "La geometría del fondo no es válida.";
+    InvalidImportedStyle =>
+        "An imported layer style is invalid.",
+        "Le style d’un calque importé est invalide.",
+        "Der Stil einer importierten Ebene ist ungültig.",
+        "El estilo de una capa importada no es válido.";
+    InvalidProjectLabel =>
+        "A label in the project is invalid.",
+        "Un libellé du projet est invalide.",
+        "Eine Beschriftung im Projekt ist ungültig.",
+        "Una etiqueta del proyecto no es válida.";
+    InvalidItemGeometry =>
+        "An item's geometry is invalid.",
+        "La géométrie d’un élément est invalide.",
+        "Die Geometrie eines Elements ist ungültig.",
+        "La geometría de un elemento no es válida.";
+    DropSupportedFile =>
+        "Drop a PNG, JPEG or text file on the canvas.",
+        "Déposez un PNG, un JPEG ou un fichier texte sur le canevas.",
+        "Legen Sie eine PNG-, JPEG- oder Textdatei auf der Arbeitsfläche ab.",
+        "Suelta un archivo PNG, JPEG o de texto en el lienzo.";
+    UnreadableImage =>
+        "The image must be a readable PNG or JPEG file.",
+        "L’image doit être un fichier PNG ou JPEG lisible.",
+        "Das Bild muss eine lesbare PNG- oder JPEG-Datei sein.",
+        "La imagen debe ser un archivo PNG o JPEG legible.";
+    DropUtf8 =>
+        "Drop a readable UTF-8 text file.",
+        "Déposez un fichier texte UTF-8 lisible.",
+        "Legen Sie eine lesbare UTF-8-Textdatei ab.",
+        "Suelta un archivo de texto UTF-8 legible.";
+    LabelFileTooLarge =>
+        "The label file exceeds 4 KiB.",
+        "Le fichier du libellé dépasse 4 Kio.",
+        "Die Beschriftungsdatei ist größer als 4 KiB.",
+        "El archivo de la etiqueta supera los 4 KiB.";
+    LabelLength =>
+        "The label must contain 1 to 80 printable characters.",
+        "Le libellé doit contenir de 1 à 80 caractères imprimables.",
+        "Die Beschriftung muss 1 bis 80 druckbare Zeichen enthalten.",
+        "La etiqueta debe contener de 1 a 80 caracteres imprimibles.";
+    DropColorOnItem =>
+        "Drop the color on a label or metric.",
+        "Déposez la couleur sur un libellé ou un bloc de mesure.",
+        "Legen Sie die Farbe auf einer Beschriftung oder einem Messwertblock ab.",
+        "Suelta el color sobre una etiqueta o un bloque de medición.";
+    SelectedItemMissing =>
+        "A selected item could not be found.",
+        "Un objet sélectionné est introuvable.",
+        "Ein ausgewähltes Element wurde nicht gefunden.",
+        "No se encontró un elemento seleccionado.";
+    SelectItemOrGroup =>
+        "Select an item or group.",
+        "Sélectionnez un objet ou un groupe.",
+        "Wählen Sie ein Element oder eine Gruppe aus.",
+        "Selecciona un elemento o un grupo.";
+    PositiveDimensions =>
+        "Width and height must be positive.",
+        "La largeur et la hauteur doivent être positives.",
+        "Breite und Höhe müssen positiv sein.",
+        "La anchura y la altura deben ser positivas.";
+    BackgroundLimit =>
+        "The background dimension exceeds the editor's limit.",
+        "La dimension du fond dépasse la limite de l’éditeur.",
+        "Die Abmessung des Hintergrunds überschreitet die Grenze des Editors.",
+        "La dimensión del fondo supera el límite del editor.";
+    BackgroundOutOfBounds =>
+        "Part of the background must remain visible on the screen.",
+        "Le fond doit rester en partie visible sur l’écran.",
+        "Ein Teil des Hintergrunds muss auf dem Bildschirm sichtbar bleiben.",
+        "Parte del fondo debe permanecer visible en la pantalla.";
+    SelectionOutOfBounds =>
+        "The selection must stay within the screen.",
+        "La sélection doit rester à l’intérieur de l’écran.",
+        "Die Auswahl muss innerhalb des Bildschirms bleiben.",
+        "La selección debe permanecer dentro de la pantalla.";
+    DimensionTooSmall =>
+        "This dimension is below an item's minimum size.",
+        "Cette dimension est inférieure à la taille minimale d’un objet.",
+        "Dieses Maß unterschreitet die Mindestgröße eines Elements.",
+        "Esta dimensión es inferior al tamaño mínimo de un elemento.";
+    SelectTwoToGroup =>
+        "Select at least two items to group.",
+        "Sélectionnez au moins deux objets à grouper.",
+        "Wählen Sie mindestens zwei Elemente zum Gruppieren aus.",
+        "Selecciona al menos dos elementos para agruparlos.";
+    TooManyGroups =>
+        "The project contains too many groups.",
+        "Le projet contient trop de groupes.",
+        "Das Projekt enthält zu viele Gruppen.",
+        "El proyecto contiene demasiados grupos.";
+    CannotDuplicateBackground =>
+        "The theme can have only one background. Select metrics or labels to duplicate.",
+        "Le fond est unique. Sélectionnez des blocs ou des libellés à dupliquer.",
+        "Das Design kann nur einen Hintergrund haben. Wählen Sie Messwertblöcke oder Beschriftungen zum Duplizieren aus.",
+        "El tema solo puede tener un fondo. Selecciona bloques de medición o etiquetas para duplicarlos.";
+    SelectToDuplicate =>
+        "Select an item or group to duplicate.",
+        "Sélectionnez un objet ou un groupe à dupliquer.",
+        "Wählen Sie ein Element oder eine Gruppe zum Duplizieren aus.",
+        "Selecciona un elemento o un grupo para duplicarlo.";
+    SelectMultiple =>
+        "Select multiple items.",
+        "Sélectionnez plusieurs objets.",
+        "Wählen Sie mehrere Elemente aus.",
+        "Selecciona varios elementos.";
+    ReferenceMissing =>
+        "The reference item could not be found.",
+        "Objet de référence introuvable.",
+        "Das Referenzelement wurde nicht gefunden.",
+        "No se encontró el elemento de referencia.";
+    ReferenceTooSmall =>
+        "The reference item is too small for one of the selected items.",
+        "La taille de référence est trop petite pour un objet sélectionné.",
+        "Das Referenzelement ist für eines der ausgewählten Elemente zu klein.",
+        "El elemento de referencia es demasiado pequeño para uno de los elementos seleccionados.";
+    AlignmentOutOfBounds =>
+        "This alignment would move an item outside the screen.",
+        "Cet alignement ferait sortir un objet de l’écran.",
+        "Durch diese Ausrichtung würde ein Element den Bildschirmbereich verlassen.",
+        "Esta alineación desplazaría un elemento fuera de la pantalla.";
+    SelectThreeToDistribute =>
+        "Select at least three items to distribute.",
+        "Sélectionnez au moins trois objets à répartir.",
+        "Wählen Sie mindestens drei Elemente zum Verteilen aus.",
+        "Selecciona al menos tres elementos para distribuirlos.";
+    InsufficientDistributionSpace =>
+        "There is not enough space between the outer items.",
+        "L’espace entre les objets aux extrémités est insuffisant.",
+        "Zwischen den äußersten Elementen ist nicht genug Platz.",
+        "No hay espacio suficiente entre los elementos de los extremos.";
+    ProjectLocal =>
+        "The project must be a local file.",
+        "Le projet doit être un fichier local.",
+        "Das Projekt muss eine lokale Datei sein.",
+        "El proyecto debe ser un archivo local.";
+    ProjectChangedDuringRead =>
+        "The file changed while it was being read.",
+        "Le fichier a changé pendant sa lecture.",
+        "Die Datei wurde während des Lesens geändert.",
+        "El archivo cambió mientras se estaba leyendo.";
+    InvalidProjectFile =>
+        "The project file is invalid.",
+        "Le fichier du projet n’est pas valide.",
+        "Die Projektdatei ist ungültig.",
+        "El archivo del proyecto no es válido.";
+    TooManyLayers =>
+        "This project contains too many layers.",
+        "Ce projet contient trop de calques.",
+        "Dieses Projekt enthält zu viele Ebenen.",
+        "Este proyecto contiene demasiadas capas.";
+    UnknownProfile =>
+        "The project's screen profile is unknown.",
+        "Le profil d’écran du projet est inconnu.",
+        "Das Bildschirmprofil des Projekts ist unbekannt.",
+        "Se desconoce el perfil de pantalla del proyecto.";
+    IncompleteLayers =>
+        "The layer list is incomplete.",
+        "La liste des calques est incomplète.",
+        "Die Ebenenliste ist unvollständig.",
+        "La lista de capas está incompleta.";
+    UnknownMetric =>
+        "A metric type is unknown.",
+        "Un type de mesure est inconnu.",
+        "Ein Messwerttyp ist unbekannt.",
+        "Se desconoce un tipo de medición.";
+    UnknownMetricStyle =>
+        "A metric style is unknown.",
+        "Un style de mesure est inconnu.",
+        "Ein Messwertstil ist unbekannt.",
+        "Se desconoce un estilo de medición.";
+    UnknownLayerType =>
+        "A layer type is unknown.",
+        "Le type d’un calque est inconnu.",
+        "Ein Ebenentyp ist unbekannt.",
+        "Se desconoce el tipo de una capa.";
+    InvalidGroupId =>
+        "A group ID is invalid.",
+        "Un identifiant de groupe est invalide.",
+        "Eine Gruppen-ID ist ungültig.",
+        "Un identificador de grupo no es válido.";
+    ProjectFolderMissing =>
+        "The project folder could not be found.",
+        "Dossier du projet introuvable.",
+        "Der Projektordner wurde nicht gefunden.",
+        "No se encontró la carpeta del proyecto.";
+    UnknownFileVersion =>
+        "Unknown file version.",
+        "Version du fichier inconnue.",
+        "Unbekannte Dateiversion.",
+        "Versión de archivo desconocida.";
+    ProjectChangedElsewhere =>
+        "The project was modified in another session.",
+        "Le projet a été modifié dans une autre session.",
+        "Das Projekt wurde in einer anderen Sitzung geändert.",
+        "El proyecto se modificó en otra sesión.";
+    InvalidColor =>
+        "A color is invalid.",
+        "Une couleur est invalide.",
+        "Eine Farbe ist ungültig.",
+        "Un color no es válido.";
+    EmbeddedImageTooLarge =>
+        "The embedded image is too large.",
+        "Image intégrée trop volumineuse.",
+        "Das eingebettete Bild ist zu groß.",
+        "La imagen incrustada es demasiado grande.";
+    MissingThemeYaml =>
+        "The folder must contain a theme.yaml file.",
+        "Le dossier doit contenir un fichier theme.yaml.",
+        "Der Ordner muss eine Datei namens theme.yaml enthalten.",
+        "La carpeta debe contener un archivo theme.yaml.";
+    ThemeYamlTooLarge =>
+        "The theme.yaml file is too large.",
+        "Le fichier theme.yaml est trop volumineux.",
+        "Die Datei theme.yaml ist zu groß.",
+        "El archivo theme.yaml es demasiado grande.";
+    SingleThemeYaml =>
+        "The file must contain one YAML theme.",
+        "Le fichier doit contenir un seul thème YAML.",
+        "Die Datei muss genau ein YAML-Design enthalten.",
+        "El archivo debe contener un solo tema YAML.";
+    NotTuringTheme =>
+        "This YAML file does not contain a Turing Smart Screen theme.",
+        "Ce fichier YAML ne contient pas de thème Turing Smart Screen.",
+        "Diese YAML-Datei enthält kein Design für Turing Smart Screen.",
+        "Este archivo YAML no contiene un tema para Turing Smart Screen.";
+    InvalidThemeScreen =>
+        "The theme's screen size is invalid.",
+        "La taille d’écran du thème est invalide.",
+        "Die Bildschirmgröße des Designs ist ungültig.",
+        "El tamaño de pantalla del tema no es válido.";
+    NothingImported =>
+        "No items could be imported from this theme. Check its screen profile and the files in its folder.",
+        "Aucun élément de ce thème n’a pu être importé. Vérifiez le profil et les ressources du dossier.",
+        "Aus diesem Design konnten keine Elemente importiert werden. Prüfen Sie das Bildschirmprofil und die Dateien im Ordner.",
+        "No se pudo importar ningún elemento de este tema. Comprueba el perfil de pantalla y los archivos de la carpeta.";
+    ComposeImagesFailed =>
+        "Could not combine the theme images.",
+        "Impossible de composer les images du thème.",
+        "Die Bilder des Designs konnten nicht zusammengefügt werden.",
+        "No se pudieron combinar las imágenes del tema.";
+    EmptyExport =>
+        "Add an image or item to the canvas.",
+        "Ajoutez une image ou un élément au canevas.",
+        "Fügen Sie der Arbeitsfläche ein Bild oder Element hinzu.",
+        "Añade una imagen o un elemento al lienzo.";
+    Cancel => "Cancel", "Annuler", "Abbrechen", "Cancelar";
+    Width => "Width", "Largeur", "Breite", "Anchura";
+    Height => "Height", "Hauteur", "Höhe", "Altura";
+    HorizontalPosition =>
+        "Horizontal position",
+        "Position horizontale",
+        "Horizontale Position",
+        "Posición horizontal";
+    VerticalPosition => "Vertical position", "Position verticale", "Vertikale Position", "Posición vertical";
+    SaveError =>
+        "Could not save. {error}",
+        "Sauvegarde impossible. {error}",
+        "Speichern fehlgeschlagen. {error}",
+        "No se pudo guardar. {error}";
+    OpenError =>
+        "Could not open. {error}",
+        "Ouverture impossible. {error}",
+        "Öffnen fehlgeschlagen. {error}",
+        "No se pudo abrir. {error}";
+    ProjectOpenedName =>
+        "Project opened · {name}",
+        "Projet ouvert · {name}",
+        "Projekt geöffnet · {name}",
+        "Proyecto abierto · {name}";
+    ExportError =>
+        "Could not export. {error}",
+        "Export impossible. {error}",
+        "Export fehlgeschlagen. {error}",
+        "No se pudo exportar. {error}";
+    ProjectFolderError =>
+        "Could not open the projects folder. {error}",
+        "Impossible d’ouvrir le dossier des projets. {error}",
+        "Der Projektordner konnte nicht geöffnet werden. {error}",
+        "No se pudo abrir la carpeta de proyectos. {error}";
+    PreviewError =>
+        "Preview error: {error}",
+        "Erreur d’aperçu : {error}",
+        "Vorschaufehler: {error}",
+        "Error de vista previa: {error}";
+    IconError =>
+        "Icon error: {error}",
+        "Erreur d’icône : {error}",
+        "Symbolfehler: {error}",
+        "Error de icono: {error}";
+    DropError =>
+        "Could not read the drop. {error}",
+        "Impossible de lire le dépôt. {error}",
+        "Die abgelegten Daten konnten nicht gelesen werden. {error}",
+        "No se pudieron leer los datos soltados. {error}";
+    GroupId => "Group {group}", "Groupe {group}", "Gruppe {group}", "Grupo {group}";
+    DragOntoCanvas =>
+        "Drag {text} onto the canvas",
+        "Glissez {text} sur le canevas",
+        "„{text}“ auf die Arbeitsfläche ziehen",
+        "Arrastra «{text}» al lienzo";
+    Pixels => "{name} in pixels", "{name} en pixels", "{name} in Pixeln", "{name} en píxeles";
+    ThemeCreated =>
+        "Theme created · {path}",
+        "Thème créé · {path}",
+        "Design erstellt · {path}",
+        "Tema creado · {path}";
+    ThemeImportedSkipped =>
+        "Theme imported. Items skipped or missing ({count})",
+        "Thème importé. Éléments non importés ou introuvables ({count})",
+        "Design importiert. Übersprungene oder fehlende Elemente ({count})",
+        "Tema importado. Elementos omitidos o no encontrados ({count})";
+    VisibleArea =>
+        "Visible area on this screen · {width} × {height} px",
+        "Zone visible sur cet écran · {width} × {height} px",
+        "Sichtbarer Bereich auf diesem Bildschirm · {width} × {height} px",
+        "Área visible en esta pantalla · {width} × {height} px";
+    GroupStatus =>
+        "Group of {count} items · Ref. {item}",
+        "Groupe de {count} objets · Réf. {item}",
+        "Gruppe mit {count} Elementen · Ref. {item}",
+        "Grupo de {count} elementos · Ref. {item}";
+    SelectionStatus =>
+        "{count} items · Ref. {item}",
+        "{count} objets · Réf. {item}",
+        "{count} Elemente · Ref. {item}",
+        "{count} elementos · Ref. {item}";
+    ReadImageError =>
+        "Could not read the image. {error}",
+        "Impossible de lire l’image. {error}",
+        "Das Bild konnte nicht gelesen werden. {error}",
+        "No se pudo leer la imagen. {error}";
+    ReadLabelError =>
+        "Could not read the label. {error}",
+        "Impossible de lire le libellé. {error}",
+        "Die Beschriftung konnte nicht gelesen werden. {error}",
+        "No se pudo leer la etiqueta. {error}";
+    ProjectFileLimit =>
+        "The project file exceeds {MAX_MIB} MiB.",
+        "Le fichier du projet dépasse {MAX_MIB} Mio.",
+        "Die Projektdatei ist größer als {MAX_MIB} MiB.",
+        "El archivo del proyecto supera los {MAX_MIB} MiB.";
+    ProjectLimit =>
+        "The project exceeds {MAX_MIB} MiB.",
+        "Le projet dépasse {MAX_MIB} Mio.",
+        "Das Projekt ist größer als {MAX_MIB} MiB.",
+        "El proyecto supera los {MAX_MIB} MiB.";
+    ReadYamlError =>
+        "Could not read theme.yaml. {error}",
+        "Lecture de theme.yaml impossible. {error}",
+        "Die Datei theme.yaml konnte nicht gelesen werden. {error}",
+        "No se pudo leer theme.yaml. {error}";
+    InvalidYaml =>
+        "Invalid YAML. {error}",
+        "YAML invalide. {error}",
+        "Ungültiges YAML. {error}",
+        "YAML no válido. {error}";
+    UnavailableProfile =>
+        "The {diagonal} {orientation} profile is unavailable in the editor.",
+        "Le profil {diagonal} {orientation} n’est pas disponible dans l’éditeur.",
+        "Das Bildschirmprofil {diagonal} {orientation} ist im Editor nicht verfügbar.",
+        "El perfil de pantalla {diagonal} {orientation} no está disponible en el editor.";
+    UnsupportedProjectVersion =>
+        "This project version is unsupported.",
+        "Cette version du projet n’est pas prise en charge.",
+        "Diese Projektversion wird nicht unterstützt.",
+        "Esta versión del proyecto no es compatible.";
+    InvalidEmbeddedImageDimensions =>
+        "The embedded image dimensions are invalid.",
+        "Les dimensions de l’image intégrée sont invalides.",
+        "Die Abmessungen des eingebetteten Bildes sind ungültig.",
+        "Las dimensiones de la imagen incrustada no son válidas.";
+    InvalidEmbeddedImagePng =>
+        "The embedded image must be an RGB or RGBA PNG with 8 bits per channel.",
+        "L’image intégrée doit être un PNG RVB ou RVBA de 8 bits par canal.",
+        "Das eingebettete Bild muss eine RGB- oder RGBA-PNG-Datei mit 8 Bit pro Kanal sein.",
+        "La imagen incrustada debe ser un PNG RGB o RGBA de 8 bits por canal.";
+    StyleValue => "Value", "Valeur", "Wert", "Valor";
+    StyleBar => "Bar", "Barre", "Balken", "Barra";
+    StyleCircle => "Circle", "Cercle", "Kreis", "Círculo";
+    StyleHistory => "History", "Courbe", "Verlauf", "Historial";
+    MetricStyleUnsupported =>
+        "The {style} style is unavailable for {metric}.",
+        "Le style {style} n’est pas disponible pour {metric}.",
+        "Der Stil „{style}“ ist für {metric} nicht verfügbar.",
+        "El estilo «{style}» no está disponible para {metric}.";
+    MetricStyleDuplicate =>
+        "{metric} already has a block with the “{style}” style.",
+        "{metric} possède déjà un bloc de style « {style} ».",
+        "Für {metric} gibt es bereits einen Block im Stil „{style}“.",
+        "Ya hay un bloque de {metric} con el estilo «{style}».";
+    DuplicateExportMetric =>
+        "Multiple “{item}” blocks use the same style. Change or remove a copy before exporting.",
+        "Plusieurs blocs « {item} » utilisent le même style. Changez le style d’une copie ou supprimez-la avant d’exporter.",
+        "Mehrere Blöcke „{item}“ verwenden denselben Stil. Ändern oder entfernen Sie vor dem Export eine Kopie.",
+        "Varios bloques «{item}» usan el mismo estilo. Cambia o elimina una copia antes de exportar.";
+    OverlappingItems =>
+        "Move “{first}” or “{second}” so their areas do not overlap.",
+        "Déplacez « {first} » ou « {second} » pour séparer leurs zones.",
+        "Verschieben Sie „{first}“ oder „{second}“, damit sich ihre Bereiche nicht überschneiden.",
+        "Mueve «{first}» o «{second}» para evitar que sus áreas se solapen.";
+    MetricCpu => "CPU", "CPU", "CPU", "CPU";
+    MetricGpu => "GPU", "GPU", "GPU", "GPU";
+    MetricRam => "RAM", "RAM", "RAM", "RAM";
+    MetricCpuFrequency => "CPU freq.", "Fréq. CPU", "CPU-Takt", "Frec. CPU";
+    MetricCpuTemperature => "CPU temp.", "Temp. CPU", "CPU-Temp.", "Temp. CPU";
+    MetricGpuTemperature => "GPU temp.", "Temp. GPU", "GPU-Temp.", "Temp. GPU";
+    MetricCpuFan => "CPU fan", "Vent. CPU", "CPU-Lüfter", "Vent. CPU";
+    MetricGpuFan => "GPU fan", "Vent. GPU", "GPU-Lüfter", "Vent. GPU";
+    MetricRamUsed => "RAM used", "RAM utilisée", "RAM belegt", "RAM usada";
+    MetricRamFree => "RAM free", "RAM libre", "RAM frei", "RAM libre";
+    MetricRamTotal => "Total RAM", "RAM totale", "RAM gesamt", "RAM total";
+    MetricDiskPercent => "Disk %", "Disque %", "Laufwerk %", "Disco %";
+    MetricDiskUsed => "Disk used", "Disque utilisé", "Laufwerk belegt", "Disco ocupado";
+    MetricDiskFree => "Disk free", "Disque libre", "Laufwerk frei", "Disco libre";
+    MetricDiskTotal => "Total disk", "Disque total", "Laufwerk gesamt", "Disco total";
+    MetricEthernetDownload => "Ethernet ↓", "Ethernet ↓", "Ethernet ↓", "Ethernet ↓";
+    MetricEthernetUpload => "Ethernet ↑", "Ethernet ↑", "Ethernet ↑", "Ethernet ↑";
+    MetricWifiDownload => "Wi-Fi ↓", "Wi-Fi ↓", "WLAN ↓", "Wi-Fi ↓";
+    MetricWifiUpload => "Wi-Fi ↑", "Wi-Fi ↑", "WLAN ↑", "Wi-Fi ↑";
+    MetricDate => "Date", "Date", "Datum", "Fecha";
+    MetricTime => "Time", "Heure", "Uhrzeit", "Hora";
+    MetricUptime => "Uptime", "Uptime", "Laufzeit", "Tiempo activo";
+}

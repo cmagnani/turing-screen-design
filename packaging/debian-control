@@ -1,0 +1,8 @@
+Source: turing-screen-design
+Section: graphics
+Priority: optional
+Maintainer: Turing Screen Design
+
+Package: turing-screen-design
+Architecture: any
+Description: Drag-and-drop theme editor for Turing Smart Screen Python

@@ -1,0 +1,284 @@
+.editor {
+    color: @editor_text;
+    background: @editor_bg;
+}
+
+.editor-header {
+    color: @editor_text;
+    background: @editor_surface;
+    border-bottom: 1px solid @editor_line;
+    box-shadow: none;
+    padding: 8px 12px;
+}
+
+.editor-header windowcontrols button {
+    color: @editor_muted;
+}
+
+.brand-icon {
+    padding: 7px;
+    color: @editor_on_accent;
+    background: @editor_accent;
+    border-radius: 9px;
+}
+
+.brand-title {
+    font-size: 15px;
+    font-weight: 720;
+}
+
+.save-status, .secondary, .profile, .status {
+    color: @editor_muted;
+    font-size: 12px;
+}
+
+.save-status { font-size: 11px; }
+.status { min-height: 18px; }
+.status-error { color: @editor_error; }
+
+.project-control, .editor dropdown > button, .editor-header menubutton > button, .object-toolbar menubutton > button,
+.format-tile, .module-tile {
+    color: @editor_text;
+    background: @editor_surface;
+    border: 1px solid @editor_line;
+    border-radius: 9px;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+.project-control, .editor dropdown > button, .editor-header menubutton > button, .object-toolbar menubutton > button {
+    padding: 5px 9px;
+    min-height: 25px;
+}
+
+.project-control:hover, .editor dropdown > button:hover,
+.editor-header menubutton > button:hover, .editor-header menubutton > button:checked,
+.object-toolbar menubutton > button:hover, .object-toolbar menubutton > button:checked,
+.format-tile:hover, .module-tile:hover {
+    background: @editor_soft;
+    border-color: @editor_active_line;
+}
+
+.project-control:disabled, .object-toolbar menubutton > button:disabled {
+    color: @editor_muted;
+    background: @editor_bg;
+    opacity: 0.62;
+}
+
+.project-control.export-target {
+    background: @editor_accent;
+    color: @editor_on_accent;
+    border-color: transparent;
+    font-weight: 650;
+}
+
+.project-control.export-target:hover, .project-control.export-target:drop(active) {
+    background: @editor_accent_hover;
+    border-color: @editor_on_accent;
+}
+
+.editor popover > contents, .editor popover > arrow {
+    background: @editor_surface;
+    color: @editor_text;
+    border-color: @editor_line;
+}
+
+.editor popover button, .editor popover modelbutton, .editor dropdown listview {
+    color: @editor_text;
+    background: @editor_surface;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+.editor popover button:hover, .editor popover button:focus-visible,
+.editor popover modelbutton:hover, .editor popover modelbutton:focus,
+.editor popover row:hover, .editor popover row:selected {
+    color: @editor_text;
+    background: @editor_soft;
+}
+
+.editor popover modelbutton:disabled {
+    color: @editor_muted;
+    opacity: 0.62;
+}
+
+.color-menu { padding: 6px; }
+.color-option { padding: 6px 8px; border-radius: 7px; }
+.color-option radio:checked {
+    background: @editor_accent;
+    color: @editor_on_accent;
+    border-color: @editor_accent;
+}
+.color-dot { min-width: 13px; min-height: 13px; border-radius: 20px; }
+.color-dot.argile { background: #9f3f21; }
+.color-dot.sauge { background: #146c58; }
+.color-dot.ardoise { background: #758de0; }
+
+.workspace {
+    padding: 13px 15px 9px;
+    background: @editor_stage;
+    background-image: radial-gradient(circle, @editor_grid 6%, transparent 8%);
+    background-size: 15px 15px;
+    background-repeat: repeat;
+}
+
+.canvas:drop(active) {
+    outline: 2px solid @editor_active_line;
+    outline-offset: -2px;
+    border-radius: 11px;
+}
+
+.empty { color: #a7bddf; }
+.empty-text { color: #d3def2; font-size: 13px; }
+
+.section-title {
+    color: @editor_text;
+    font-size: 13px;
+    font-weight: 720;
+}
+
+.section-icon { color: @editor_accent; }
+
+.object-toolbar {
+    padding: 3px;
+    background: @editor_surface;
+    border: 1px solid @editor_line;
+    border-radius: 11px;
+}
+
+.object-toolbar menubutton > button {
+    border-color: transparent;
+    padding: 4px 7px;
+}
+
+.inspector {
+    padding: 13px 12px 10px;
+    background: @editor_surface;
+    border-left: 1px solid @editor_line;
+}
+
+.inspector separator {
+    background: @editor_line;
+    min-height: 1px;
+}
+
+.layer-row {
+    padding: 6px 7px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+}
+
+.layer-row:hover, .layer-row:drop(active), .selected-layer {
+    background: @editor_soft;
+    border-color: @editor_active_line;
+}
+
+.reference-layer, .reference-layer:hover { border-color: @editor_reference; }
+.layer-name { color: @editor_text; font-size: 12px; }
+.layer-row image { color: @editor_muted; }
+.layer-row .group-icon { color: @editor_accent; }
+
+.trash-target {
+    padding: 7px;
+    border: 1px dashed @editor_active_line;
+    border-radius: 8px;
+    color: @editor_muted;
+    font-size: 11px;
+}
+
+.trash-target:drop(active) {
+    color: @editor_error;
+    background: @editor_danger_bg;
+    border-color: @editor_error;
+}
+
+.format-tile { padding: 4px 4px; font-size: 11px; }
+.format-glyph { color: @editor_accent; }
+
+.swatch {
+    min-width: 19px;
+    min-height: 19px;
+    border: 1px solid @editor_muted;
+    border-radius: 6px;
+}
+
+.swatch:hover { border-color: @editor_accent; }
+.ice { background: #e6f2ff; }
+.blue { background: #8eafff; }
+.mint { background: #77e3bd; }
+.gold { background: #ffca7b; }
+.rose { background: #ff9db3; }
+
+.geometry-cell { padding: 0 2px 2px; }
+.geometry-key { color: @editor_muted; font-size: 10px; }
+.geometry-value {
+    color: @editor_text;
+    background: @editor_surface;
+    border: 1px solid @editor_line;
+    border-radius: 7px;
+    box-shadow: none;
+    padding: 2px 7px;
+    min-height: 23px;
+    font-family: monospace;
+    font-size: 12px;
+}
+
+.geometry-value:focus-within {
+    border-color: @editor_active_line;
+    box-shadow: inset 0 0 0 1px @editor_active_line;
+}
+
+.geometry-value:disabled {
+    color: @editor_muted;
+    background: @editor_bg;
+}
+
+.aspect-lock {
+    min-width: 24px;
+    min-height: 23px;
+    padding: 2px 4px;
+    color: @editor_muted;
+    background: @editor_surface;
+    border: 1px solid @editor_line;
+    border-radius: 7px;
+    box-shadow: none;
+}
+
+.aspect-lock:hover, .aspect-lock:checked {
+    color: @editor_accent;
+    background: @editor_soft;
+    border-color: @editor_active_line;
+}
+
+.aspect-lock:disabled { opacity: 0.55; }
+
+.module-dock {
+    padding: 9px 14px 5px;
+    background: @editor_surface;
+    border-top: 1px solid @editor_line;
+}
+
+.module-tile {
+    padding: 7px 4px 6px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.module-tile .module-icon {
+    padding: 5px;
+    border-radius: 8px;
+    color: @editor_muted;
+    background: mix(@editor_surface, @editor_muted, 0.11);
+}
+
+.module-tile .tone-cpu { color: @tone_cpu; background: mix(@editor_surface, @tone_cpu, 0.12); }
+.module-tile .tone-temperature { color: @tone_temp; background: mix(@editor_surface, @tone_temp, 0.12); }
+.module-tile .tone-memory { color: @tone_ram; background: mix(@editor_surface, @tone_ram, 0.12); }
+.module-tile .tone-gpu { color: @tone_gpu; background: mix(@editor_surface, @tone_gpu, 0.12); }
+.module-tile .tone-disk { color: @tone_disk; background: mix(@editor_surface, @tone_disk, 0.12); }
+.module-tile .tone-network { color: @tone_network; background: mix(@editor_surface, @tone_network, 0.12); }
+
+.editor button:focus-visible, .editor dropdown > button:focus-visible {
+    outline: 2px solid @editor_active_line;
+    outline-offset: -2px;
+}

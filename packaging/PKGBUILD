@@ -1,0 +1,15 @@
+pkgname=turing-screen-design
+pkgver=${TURING_SCREEN_DESIGN_VERSION:?}
+pkgrel=1
+pkgdesc='Drag-and-drop theme editor for Turing Smart Screen Python'
+arch=('x86_64')
+license=('LicenseRef-Unspecified')
+depends=('gtk4>=4.6' 'glib2' 'gdk-pixbuf2' 'cairo' 'gcc-libs' 'glibc>=2.35')
+options=('!strip' '!debug')
+_bundle="$pkgname-$pkgver-linux-x86_64"
+source=("$_bundle.tgz")
+sha256sums=("${TURING_SCREEN_DESIGN_SHA256:?}")
+
+package() {
+    cp -a --no-preserve=ownership -- "$srcdir/$_bundle/usr" "$pkgdir/"
+}

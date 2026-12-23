@@ -279,6 +279,33 @@ impl Profile {
         self.screen.circular
     }
 
+    pub fn is_visible(self, rect: Rect) -> bool {
+        let visible = self.visible_size();
+        if rect.position.x < 0
+            || rect.position.y < 0
+            || rect.right() > visible.width
+            || rect.bottom() > visible.height
+        {
+            return false;
+        }
+        if !self.is_circular() {
+            return true;
+        }
+        let r = i64::from(visible.width) / 2;
+        [
+            (rect.position.x, rect.position.y),
+            (rect.right(), rect.position.y),
+            (rect.position.x, rect.bottom()),
+            (rect.right(), rect.bottom()),
+        ]
+        .into_iter()
+        .all(|(x, y)| {
+            let dx = i64::from(x) - r;
+            let dy = i64::from(y) - r;
+            dx * dx + dy * dy <= r * r
+        })
+    }
+
     pub fn screen(self) -> ScreenFormat {
         self.screen
     }
@@ -338,6 +365,7 @@ impl Presentation {
 
 pub type Color = [u8; 3];
 pub const DEFAULT_FOREGROUND: Color = [230, 242, 255];
+pub const METER_TRACK: Color = [47, 62, 84];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
@@ -358,6 +386,30 @@ impl Content {
 pub enum Element {
     Background,
     Item(u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    Item(Element),
+    Group(i32),
+}
+
+impl Layer {
+    fn contains(self, item: &Item) -> bool {
+        match self {
+            Self::Item(element) => item.element() == element,
+            Self::Group(group) => item.group == Some(group),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum LayerDrop {
+    Above(Layer),
+    Below(Layer),
+    OntoItem(Element),
+    IntoGroup(i32),
+    Bottom,
 }
 
 #[derive(Clone, Copy)]
@@ -392,7 +444,7 @@ pub enum Axis {
     Vertical,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextAlign {
     Left,
     #[default]
@@ -401,6 +453,8 @@ pub enum TextAlign {
 }
 
 impl TextAlign {
+    pub const ALL: [Self; 3] = [Self::Left, Self::Center, Self::Right];
+
     pub fn from_name(name: &str) -> Self {
         match name {
             "left" => Self::Left,
@@ -417,12 +471,70 @@ impl TextAlign {
         }
     }
 
-    pub fn anchor(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Left => "lm",
-            Self::Center => "mm",
-            Self::Right => "rm",
+            Self::Left => tr!(AnchorLeft),
+            Self::Center => tr!(AnchorCenter),
+            Self::Right => tr!(AnchorRight),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VerticalAlign {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+}
+
+impl VerticalAlign {
+    pub const ALL: [Self; 3] = [Self::Top, Self::Middle, Self::Bottom];
+
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "top" => Self::Top,
+            "bottom" => Self::Bottom,
+            _ => Self::Middle,
+        }
+    }
+
+    pub fn from_anchor(anchor: &str) -> Self {
+        match anchor.chars().nth(1) {
+            Some('t' | 'a') => Self::Top,
+            Some('b' | 'd' | 's') => Self::Bottom,
+            _ => Self::Middle,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Middle => "middle",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Top => tr!(AnchorTop),
+            Self::Middle => tr!(AnchorMiddle),
+            Self::Bottom => tr!(AnchorBottom),
+        }
+    }
+}
+
+pub fn text_anchor(horizontal: TextAlign, vertical: VerticalAlign) -> &'static str {
+    match (horizontal, vertical) {
+        (TextAlign::Left, VerticalAlign::Top) => "lt",
+        (TextAlign::Left, VerticalAlign::Middle) => "lm",
+        (TextAlign::Left, VerticalAlign::Bottom) => "lb",
+        (TextAlign::Center, VerticalAlign::Top) => "mt",
+        (TextAlign::Center, VerticalAlign::Middle) => "mm",
+        (TextAlign::Center, VerticalAlign::Bottom) => "mb",
+        (TextAlign::Right, VerticalAlign::Top) => "rt",
+        (TextAlign::Right, VerticalAlign::Middle) => "rm",
+        (TextAlign::Right, VerticalAlign::Bottom) => "rb",
     }
 }
 
@@ -447,6 +559,33 @@ impl Default for HistoryStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RadialStyle {
+    pub width: Option<i32>,
+    pub angle_start: i32,
+    pub angle_end: i32,
+    pub angle_sep: i32,
+    pub clockwise: bool,
+    pub bar_background: Option<Color>,
+    pub show_text: bool,
+    pub font_color: Option<Color>,
+}
+
+impl Default for RadialStyle {
+    fn default() -> Self {
+        Self {
+            width: None,
+            angle_start: RADIAL_START,
+            angle_end: RADIAL_END,
+            angle_sep: 0,
+            clockwise: true,
+            bar_background: Some(METER_TRACK),
+            show_text: true,
+            font_color: None,
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct ImportedStyle {
     pub font_size: Option<i32>,
@@ -456,17 +595,77 @@ pub struct ImportedStyle {
     pub interval: Option<i32>,
     pub format: Option<String>,
     pub alignment: TextAlign,
+    pub vertical_alignment: VerticalAlign,
+    pub show_unit: Option<bool>,
+    pub font: Option<String>,
+    pub axis_font: Option<String>,
+    pub radial: Option<RadialStyle>,
 }
+
+pub struct FontChoice {
+    pub label: &'static str,
+    pub path: &'static str,
+}
+
+pub const DEFAULT_FONT: &str = "roboto-mono/RobotoMono-Regular.ttf";
+
+pub const FONTS: &[FontChoice] = &[
+    FontChoice { label: "Roboto Mono Regular", path: "roboto-mono/RobotoMono-Regular.ttf" },
+    FontChoice { label: "Roboto Mono Bold", path: "roboto-mono/RobotoMono-Bold.ttf" },
+    FontChoice { label: "Roboto Mono Italic", path: "roboto-mono/RobotoMono-Italic.ttf" },
+    FontChoice { label: "Roboto Mono Bold Italic", path: "roboto-mono/RobotoMono-BoldItalic.ttf" },
+    FontChoice { label: "Roboto Mono Light", path: "roboto-mono/RobotoMono-Light.ttf" },
+    FontChoice { label: "Roboto Mono Medium", path: "roboto-mono/RobotoMono-Medium.ttf" },
+    FontChoice { label: "Roboto Mono SemiBold", path: "roboto-mono/RobotoMono-SemiBold.ttf" },
+    FontChoice { label: "Roboto Regular", path: "roboto/Roboto-Regular.ttf" },
+    FontChoice { label: "Roboto Bold", path: "roboto/Roboto-Bold.ttf" },
+    FontChoice { label: "Roboto Italic", path: "roboto/Roboto-Italic.ttf" },
+    FontChoice { label: "Roboto Bold Italic", path: "roboto/Roboto-BoldItalic.ttf" },
+    FontChoice { label: "Roboto Light", path: "roboto/Roboto-Light.ttf" },
+    FontChoice { label: "Roboto Medium", path: "roboto/Roboto-Medium.ttf" },
+    FontChoice { label: "Roboto Black", path: "roboto/Roboto-Black.ttf" },
+    FontChoice { label: "JetBrains Mono Regular", path: "jetbrains-mono/JetBrainsMono-Regular.ttf" },
+    FontChoice { label: "JetBrains Mono Bold", path: "jetbrains-mono/JetBrainsMono-Bold.ttf" },
+    FontChoice { label: "JetBrains Mono Italic", path: "jetbrains-mono/JetBrainsMono-Italic.ttf" },
+    FontChoice { label: "JetBrains Mono Bold Italic", path: "jetbrains-mono/JetBrainsMono-BoldItalic.ttf" },
+    FontChoice { label: "JetBrains Mono Light", path: "jetbrains-mono/JetBrainsMono-Light.ttf" },
+    FontChoice { label: "JetBrains Mono Medium", path: "jetbrains-mono/JetBrainsMono-Medium.ttf" },
+    FontChoice { label: "JetBrains Mono SemiBold", path: "jetbrains-mono/JetBrainsMono-SemiBold.ttf" },
+    FontChoice { label: "JetBrains Mono ExtraBold", path: "jetbrains-mono/JetBrainsMono-ExtraBold.ttf" },
+    FontChoice { label: "GeForce Bold", path: "geforce/GeForce-Bold.ttf" },
+    FontChoice { label: "GeForce Light", path: "geforce/GeForce-Light.ttf" },
+    FontChoice { label: "Generale Mono A", path: "generale-mono/GeneraleMonoA.ttf" },
+    FontChoice { label: "Generale Mono B", path: "generale-mono/GeneraleMonoB.ttf" },
+    FontChoice { label: "Generale Mono C", path: "generale-mono/GeneraleMonoC.ttf" },
+    FontChoice { label: "Racespace Extended", path: "racespace/RACESPACEREGULAR-Extended.otf" },
+    FontChoice { label: "Racespace Stripe", path: "racespace/RACESPACESTRIPE-Extended.otf" },
+    FontChoice { label: "Cubic 11", path: "Cubic_11/Cubic_11.ttf" },
+    FontChoice { label: "Boutique Bitmap 9x9", path: "BoutiqueBitmap9x9/BoutiqueBitmap9x9_1.92.ttf" },
+    FontChoice { label: "Boutique Bitmap 9x9 Bold", path: "BoutiqueBitmap9x9/BoutiqueBitmap9x9_Bold_1.92.ttf" },
+    FontChoice { label: "Fusion Pixel 10px", path: "fusion-pixel/fusion-pixel-10px-monospaced-zh_hans.otf" },
+    FontChoice { label: "Fusion Pixel 12px", path: "fusion-pixel/fusion-pixel-12px-monospaced-zh_hans.otf" },
+    FontChoice { label: "GlowSans SC Regular", path: "GlowSansSC-Compressed/GlowSansSC-Compressed-Regular.otf" },
+    FontChoice { label: "GlowSans SC Bold", path: "GlowSansSC-Compressed/GlowSansSC-Compressed-Bold.otf" },
+    FontChoice { label: "Source Han Sans Regular", path: "SourceHanSansCN/SourceHanSansCN-Regular.otf" },
+    FontChoice { label: "Source Han Sans Bold", path: "SourceHanSansCN/SourceHanSansCN-Bold.otf" },
+];
 
 #[derive(Clone, PartialEq)]
 pub struct Item {
     id: u64,
+    pub custom_name: Option<String>,
     pub group: Option<i32>,
     pub aspect_locked: bool,
     pub content: Content,
     pub rect: Rect,
     pub color: Color,
+    pub font: Option<String>,
+    pub font_size: Option<i32>,
+    pub alignment: Option<TextAlign>,
+    pub vertical_alignment: Option<VerticalAlign>,
     pub imported: Option<ImportedStyle>,
+    pub show_background: bool,
+    pub show_metric_label: bool,
 }
 
 impl Item {
@@ -478,12 +677,19 @@ impl Item {
     ) -> Self {
         Self {
             id: 0,
+            custom_name: None,
             group: None,
             aspect_locked: false,
             content,
             rect,
             color,
+            font: None,
+            font_size: None,
+            alignment: None,
+            vertical_alignment: None,
             imported,
+            show_background: true,
+            show_metric_label: true,
         }
     }
 
@@ -504,9 +710,9 @@ impl Item {
             .unwrap_or((0.0, f64::from(metric.scale_max())))
     }
 
-    pub fn simulated_fill(&self, metric: Metric, presentation: Presentation) -> f64 {
+    pub fn fill_fraction(&self, metric: Metric, value: f64) -> f64 {
         let (min, max) = self.range(metric);
-        ((metric.simulated_value(presentation) - min) / (max - min)).clamp(0.0, 1.0)
+        ((value - min) / (max - min)).clamp(0.0, 1.0)
     }
 
     pub fn preferred_font(&self, fallback: i32) -> i32 {
@@ -528,15 +734,68 @@ impl Item {
     }
 
     pub fn alignment(&self) -> TextAlign {
-        self.imported
-            .as_ref()
-            .map_or(TextAlign::Center, |style| style.alignment)
+        self.alignment
+            .or_else(|| self.imported.as_ref().map(|style| style.alignment))
+            .unwrap_or(TextAlign::Center)
+    }
+
+    pub fn vertical_alignment(&self) -> VerticalAlign {
+        self.vertical_alignment
+            .or_else(|| self.imported.as_ref().map(|style| style.vertical_alignment))
+            .unwrap_or(VerticalAlign::Middle)
     }
 
     pub fn format(&self) -> Option<&str> {
         self.imported
             .as_ref()
             .and_then(|style| style.format.as_deref())
+    }
+
+    pub fn show_unit(&self) -> bool {
+        self.imported
+            .as_ref()
+            .and_then(|style| style.show_unit)
+            .unwrap_or(true)
+    }
+
+    pub fn font(&self) -> Option<&str> {
+        self.font
+            .as_deref()
+            .or_else(|| self.imported.as_ref().and_then(|style| style.font.as_deref()))
+    }
+
+    pub fn explicit_font_size(&self) -> Option<i32> {
+        self.font_size
+            .or_else(|| self.imported.as_ref().and_then(|style| style.font_size))
+    }
+
+    pub fn has_font(&self) -> bool {
+        match self.content {
+            Content::Label(_) | Content::Metric(_, Presentation::Value | Presentation::Radial) => {
+                true
+            }
+            Content::Metric(..) => self.has_metric_label() && self.show_metric_label,
+        }
+    }
+
+    pub fn has_font_size(&self) -> bool {
+        matches!(
+            self.content,
+            Content::Label(_) | Content::Metric(_, Presentation::Value | Presentation::Radial)
+        )
+    }
+
+    pub fn axis_font(&self) -> Option<&str> {
+        self.imported
+            .as_ref()
+            .and_then(|style| style.axis_font.as_deref())
+    }
+
+    pub fn radial_style(&self) -> RadialStyle {
+        self.imported
+            .as_ref()
+            .and_then(|style| style.radial)
+            .unwrap_or_default()
     }
 
     pub fn element(&self) -> Element {
@@ -552,10 +811,25 @@ impl Item {
         }
     }
 
+    pub fn layer_name(&self) -> String {
+        self.custom_name.clone().unwrap_or_else(|| self.name())
+    }
+
     pub fn metric_label_rect(&self) -> Rect {
         let mut rect = self.rect;
         rect.size.width = (rect.size.width * 2 / 5).min(76);
         rect
+    }
+
+    pub fn has_block_background(&self) -> bool {
+        match &self.imported {
+            Some(style) => style.background.is_some(),
+            None => self.has_metric_label(),
+        }
+    }
+
+    pub fn has_metric_label(&self) -> bool {
+        self.imported.is_none() && matches!(self.content, Content::Metric(..))
     }
 
     pub fn metric_value_rect(&self, presentation: Presentation) -> Rect {
@@ -566,7 +840,11 @@ impl Item {
             }
             return self.rect;
         }
-        let x = self.metric_label_rect().right();
+        let x = if self.show_metric_label {
+            self.metric_label_rect().right()
+        } else {
+            self.rect.position.x
+        };
         let y = self.rect.position.y;
         let width = self.rect.right() - x;
         let height = self.rect.size.height;
@@ -607,6 +885,7 @@ pub struct Background {
     pub image: Pixbuf,
     pub rect: Rect,
     pub aspect_locked: bool,
+    pub custom_name: Option<String>,
 }
 
 impl Background {
@@ -615,7 +894,12 @@ impl Background {
             image,
             rect,
             aspect_locked: true,
+            custom_name: None,
         }
+    }
+
+    pub fn layer_name(&self) -> &str {
+        self.custom_name.as_deref().unwrap_or(tr!(Background))
     }
 }
 
@@ -631,6 +915,7 @@ pub struct Theme {
     pub background: Option<Background>,
     pub items: Vec<Item>,
     unlocked_groups: BTreeSet<i32>,
+    group_names: BTreeMap<i32, String>,
     next_id: u64,
 }
 
@@ -660,6 +945,12 @@ impl Theme {
             ..Self::default()
         };
         for item in layers {
+            if item.font.as_deref().is_some_and(|value| !valid_font_path(value)) {
+                return Err(tr!(InvalidFont).into());
+            }
+            if item.font_size.is_some_and(|size| !(1..=128).contains(&size)) {
+                return Err(tr!(InvalidFontSize).into());
+            }
             if item.imported.as_ref().is_some_and(|style| {
                 style
                     .font_size
@@ -671,6 +962,17 @@ impl Theme {
                         .format
                         .as_deref()
                         .is_some_and(|value| !valid_date_format(value))
+                    || style
+                        .font
+                        .as_deref()
+                        .is_some_and(|value| !valid_font_path(value))
+                    || style
+                        .axis_font
+                        .as_deref()
+                        .is_some_and(|value| !valid_font_path(value))
+                    || style
+                        .radial
+                        .is_some_and(|radial| radial.width.is_some_and(|width| width < 1))
             }) {
                 return Err(tr!(InvalidImportedStyle).into());
             }
@@ -773,7 +1075,9 @@ impl Theme {
             },
             size,
         );
-        self.background = Some(Background::new(image, rect));
+        let mut background = Background::new(image, rect);
+        background.custom_name = self.background.take().and_then(|old| old.custom_name);
+        self.background = Some(background);
         Ok(())
     }
 
@@ -845,13 +1149,82 @@ impl Theme {
             return Err(tr!(LabelLength).into());
         }
         if let Some(element) = self.element_at(point)
-            && let Some(item) = self.item_mut(element)
-            && matches!(item.content, Content::Label(_))
+            && self
+                .item(element)
+                .is_some_and(|item| matches!(item.content, Content::Label(_)))
         {
-            item.content = Content::Label(text);
+            self.set_label_text(element, &text)?;
             return Ok(element);
         }
         Ok(self.place_label(text, point))
+    }
+
+    pub fn set_label_text(&mut self, element: Element, text: &str) -> Result<(), String> {
+        let normalized = normalize_label(text).ok_or_else(|| tr!(LabelLength).to_owned())?;
+        let Some(Item {
+            content: Content::Label(label),
+            ..
+        }) = self.item_mut(element)
+        else {
+            return Err(tr!(SelectedItemMissing).into());
+        };
+        *label = normalized;
+        Ok(())
+    }
+
+    pub fn set_font(&mut self, element: Element, font: Option<&str>) -> Result<(), String> {
+        if font.is_some_and(|value| !valid_font_path(value)) {
+            return Err(tr!(InvalidFont).into());
+        }
+        let normalized = font
+            .filter(|&value| value != DEFAULT_FONT)
+            .map(str::to_owned);
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Some(style) = &mut item.imported {
+            style.font = normalized;
+            item.font = None;
+        } else {
+            item.font = normalized;
+        }
+        Ok(())
+    }
+
+    pub fn set_font_size(&mut self, element: Element, size: Option<i32>) -> Result<(), String> {
+        if size.is_some_and(|value| !(1..=128).contains(&value)) {
+            return Err(tr!(InvalidFontSize).into());
+        }
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        item.font_size = size;
+        if let Some(style) = &mut item.imported {
+            style.font_size = size;
+        }
+        Ok(())
+    }
+
+    pub fn set_alignment(&mut self, element: Element, alignment: TextAlign) -> Result<(), String> {
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Some(style) = &mut item.imported {
+            style.alignment = alignment;
+            item.alignment = None;
+        } else {
+            item.alignment = (alignment != TextAlign::Center).then_some(alignment);
+        }
+        Ok(())
+    }
+
+    pub fn set_vertical_alignment(
+        &mut self,
+        element: Element,
+        alignment: VerticalAlign,
+    ) -> Result<(), String> {
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Some(style) = &mut item.imported {
+            style.vertical_alignment = alignment;
+            item.vertical_alignment = None;
+        } else {
+            item.vertical_alignment = (alignment != VerticalAlign::Middle).then_some(alignment);
+        }
+        Ok(())
     }
 
     pub fn apply_presentation(
@@ -925,11 +1298,11 @@ impl Theme {
         })
     }
 
-    fn item(&self, element: Element) -> Option<&Item> {
+    pub fn item(&self, element: Element) -> Option<&Item> {
         self.items.iter().find(|item| item.element() == element)
     }
 
-    fn item_mut(&mut self, element: Element) -> Option<&mut Item> {
+    pub fn item_mut(&mut self, element: Element) -> Option<&mut Item> {
         self.items.iter_mut().find(|item| item.element() == element)
     }
 
@@ -963,6 +1336,81 @@ impl Theme {
 
     pub fn group_of(&self, element: Element) -> Option<i32> {
         self.item(element).and_then(|item| item.group)
+    }
+
+    pub fn group_elements(&self, group: i32) -> Vec<Element> {
+        self.items
+            .iter()
+            .filter(|item| item.group == Some(group))
+            .map(Item::element)
+            .collect()
+    }
+
+    pub fn layer_name(&self, layer: Layer) -> Option<String> {
+        match layer {
+            Layer::Item(Element::Background) => self
+                .background
+                .as_ref()
+                .map(|background| background.layer_name().to_owned()),
+            Layer::Item(element) => self.item(element).map(Item::layer_name),
+            Layer::Group(group) => self
+                .layer_reference(layer)
+                .map(|_| self.group_name(group)),
+        }
+    }
+
+    pub fn layer_reference(&self, layer: Layer) -> Option<Element> {
+        match layer {
+            Layer::Item(element) => self.rect(element).map(|_| element),
+            Layer::Group(group) => self
+                .items
+                .iter()
+                .rfind(|item| item.group == Some(group))
+                .map(Item::element),
+        }
+    }
+
+    pub fn group_name(&self, group: i32) -> String {
+        self.group_names
+            .get(&group)
+            .cloned()
+            .unwrap_or_else(|| tr!(GroupId, group = group))
+    }
+
+    pub fn named_groups(&self) -> impl Iterator<Item = (i32, &str)> {
+        self.group_names
+            .iter()
+            .map(|(&id, name)| (id, name.as_str()))
+    }
+
+    pub fn restore_group_names(&mut self, mut names: BTreeMap<i32, String>) {
+        let groups: HashSet<_> = self.items.iter().filter_map(|item| item.group).collect();
+        names.retain(|group, _| groups.contains(group));
+        self.group_names = names;
+    }
+
+    pub fn rename_layer(&mut self, layer: Layer, name: &str) -> Result<(), &'static str> {
+        let name = normalize_label(name.trim()).ok_or(tr!(LayerNameLength))?;
+        match layer {
+            Layer::Item(Element::Background) => {
+                let background = self.background.as_mut().ok_or(tr!(SelectedItemMissing))?;
+                background.custom_name = (name != tr!(Background)).then_some(name);
+            }
+            Layer::Item(element) => {
+                let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+                item.custom_name = (name != item.name()).then_some(name);
+            }
+            Layer::Group(group) => {
+                self.layer_reference(layer)
+                    .ok_or(tr!(SelectedItemMissing))?;
+                if name == tr!(GroupId, group = group) {
+                    self.group_names.remove(&group);
+                } else {
+                    self.group_names.insert(group, name);
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn selection_unit(&self, element: Element) -> Vec<Element> {
@@ -1157,6 +1605,14 @@ impl Theme {
             .ok_or(tr!(TooManyGroups))?;
         self.unlocked_groups
             .retain(|group| !previous_groups.contains(group));
+        if previous_groups.len() == 1
+            && let Some(previous_group) = previous_groups.iter().next()
+            && let Some(name) = self.group_names.remove(previous_group)
+        {
+            self.group_names.insert(group, name);
+        }
+        self.group_names
+            .retain(|group, _| !previous_groups.contains(group));
         for item in &mut self.items {
             if selected.contains(&item.element())
                 || item.group.is_some_and(|id| previous_groups.contains(&id))
@@ -1218,6 +1674,9 @@ impl Theme {
             if self.unlocked_groups.contains(&group) {
                 self.unlocked_groups.insert(copy);
             }
+            if let Some(name) = self.group_names.get(&group).cloned() {
+                self.group_names.insert(copy, name);
+            }
         }
 
         let mut copies = Vec::with_capacity(originals.len());
@@ -1246,6 +1705,7 @@ impl Theme {
     pub fn ungroup_selection(&mut self, selection: &[Element]) {
         let groups = self.selection_groups(selection);
         self.unlocked_groups.retain(|group| !groups.contains(group));
+        self.group_names.retain(|group, _| !groups.contains(group));
         for item in &mut self.items {
             if item.group.is_some_and(|id| groups.contains(&id)) {
                 item.group = None;
@@ -1269,64 +1729,139 @@ impl Theme {
                     return;
                 };
                 if let Some(group) = self.items.remove(index).group {
-                    let mut remaining = self
-                        .items
-                        .iter_mut()
-                        .filter(|item| item.group == Some(group));
-                    if let Some(item) = remaining.next()
-                        && remaining.next().is_none()
-                    {
-                        item.group = None;
-                        self.unlocked_groups.remove(&group);
-                    }
+                    self.dissolve_small_group(group);
                 }
             }
         }
     }
 
-    pub fn reorder(&mut self, element: Element, target: Element, above: bool) {
-        if element == target {
-            return;
-        }
-        let Some(index) = self.items.iter().position(|item| item.element() == element) else {
-            return;
-        };
-        let item = self.items.remove(index);
-        let to = self
+    fn dissolve_small_group(&mut self, group: i32) {
+        let mut remaining = self
             .items
-            .iter()
-            .position(|item| item.element() == target)
-            .map_or(0, |index| index + usize::from(above));
-        self.items.insert(to, item);
+            .iter_mut()
+            .filter(|item| item.group == Some(group));
+        let first = remaining.next();
+        if remaining.next().is_none() {
+            if let Some(item) = first {
+                item.group = None;
+            }
+            self.unlocked_groups.remove(&group);
+            self.group_names.remove(&group);
+        }
     }
 
-    pub fn overlap(&self) -> Option<(&Item, &Item)> {
-        self.items.iter().enumerate().find_map(|(index, item)| {
+    pub fn move_layer(&mut self, source: Layer, destination: LayerDrop) -> bool {
+        let Some(first) = self.items.iter().find(|item| source.contains(item)) else {
+            return false;
+        };
+        let (anchor, above, mut group) = match destination {
+            LayerDrop::Above(target) | LayerDrop::Below(target) => {
+                let group = match target {
+                    Layer::Item(element) => self.group_of(element),
+                    Layer::Group(_) => None,
+                };
+                (
+                    Some(target),
+                    matches!(destination, LayerDrop::Above(_)),
+                    group,
+                )
+            }
+            LayerDrop::OntoItem(element) => {
+                if matches!(source, Layer::Group(_)) {
+                    return false;
+                }
+                (Some(Layer::Item(element)), true, self.group_of(element))
+            }
+            LayerDrop::IntoGroup(group) => (Some(Layer::Group(group)), true, Some(group)),
+            LayerDrop::Bottom => (None, false, None),
+        };
+        if anchor == Some(source) || (matches!(source, Layer::Group(_)) && group.is_some()) {
+            return false;
+        }
+        let boundary = match anchor {
+            Some(target) => {
+                let Some(front) = self.items.iter().rposition(|item| target.contains(item)) else {
+                    return false;
+                };
+                if above {
+                    front + 1
+                } else if matches!(target, Layer::Group(_)) {
+                    // The tree places a group at its frontmost layer, even if an old stack splits it.
+                    self.items[..front]
+                        .iter()
+                        .rposition(|item| !target.contains(item) && !source.contains(item))
+                        .map_or(0, |index| index + 1)
+                } else {
+                    front
+                }
+            }
+            None => 0,
+        };
+        // Old projects may have interleaved groups. Keep untouched layers in their original order.
+        let insertion = self.items[..boundary]
+            .iter()
+            .filter(|item| !source.contains(item))
+            .count();
+        let old_group = first.group;
+        if let LayerDrop::OntoItem(element) = destination
+            && group.is_none()
+        {
+            let (Some(new_group), Some(target)) =
+                (self.available_group_ids().next(), self.item_mut(element))
+            else {
+                return false;
+            };
+            target.group = Some(new_group);
+            group = Some(new_group);
+        }
+        let mut moved: Vec<_> = self
+            .items
+            .extract_if(.., |item| source.contains(item))
+            .collect();
+        if matches!(source, Layer::Item(_)) {
+            moved[0].group = group;
+        }
+        self.items.splice(insertion..insertion, moved);
+        if let Layer::Item(_) = source
+            && let Some(old_group) = old_group
+            && Some(old_group) != group
+        {
+            self.dissolve_small_group(old_group);
+        }
+        true
+    }
+
+    pub fn overlaps(&self) -> impl Iterator<Item = (&Item, &Item)> {
+        self.items.iter().enumerate().flat_map(|(index, item)| {
             self.items[index + 1..]
                 .iter()
-                .find(|other| item.rect.intersects(other.rect))
-                .map(|other| (item, other))
+                .filter(move |other| item.rect.intersects(other.rect))
+                .map(move |other| (item, other))
         })
     }
 
     pub fn move_element(&mut self, element: Element, mut rect: Rect) -> Guides {
-        let screen = self.profile.size();
+        let (extent, snap_to_items) = if element == Element::Background {
+            (self.profile.size(), false)
+        } else {
+            (self.profile.visible_size(), true)
+        };
         let others = || {
             self.items
                 .iter()
-                .filter(|item| item.element() != element)
+                .filter(|item| snap_to_items && item.element() != element)
                 .map(|item| item.rect)
         };
         let (x, snap_x) = snap_axis(
             rect.position.x,
             rect.size.width,
-            screen.width,
+            extent.width,
             others().flat_map(|other| anchors(other.position.x, other.size.width)),
         );
         let (y, snap_y) = snap_axis(
             rect.position.y,
             rect.size.height,
-            screen.height,
+            extent.height,
             others().flat_map(|other| anchors(other.position.y, other.size.height)),
         );
         rect.position = Point { x, y };
@@ -1563,13 +2098,41 @@ fn fit_ratio(image: Size, screen: Size) -> f64 {
         .min(f64::from(screen.height) / f64::from(image.height))
 }
 
-fn valid_label(text: &str) -> bool {
+pub(crate) fn valid_label(text: &str) -> bool {
     !text.trim().is_empty()
         && text.chars().count() <= 80
         && !text.chars().any(|character| {
             character.is_control()
                 || (character.is_whitespace() && character != ' ')
                 || matches!(character, '\u{fffe}' | '\u{ffff}')
+        })
+}
+
+fn normalize_label(text: &str) -> Option<String> {
+    if text
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}'))
+    {
+        return None;
+    }
+    let normalized: String = text
+        .chars()
+        .map(|ch| if ch.is_whitespace() { ' ' } else { ch })
+        .collect();
+    valid_label(&normalized).then_some(normalized)
+}
+
+pub fn valid_font_path(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.chars().count() <= 128
+        && !value.starts_with('/')
+        && !value.contains("..")
+        && !value.chars().any(|ch| {
+            ch.is_control()
+                || matches!(
+                    ch,
+                    '\\' | '\'' | '"' | ':' | '#' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}'
+                )
         })
 }
 
@@ -1629,9 +2192,110 @@ mod tests {
         let cpu = theme.place_metric(Metric::Cpu, Point { x: 100, y: 60 });
         let ram = theme.place_metric(Metric::Ram, Point { x: 100, y: 180 });
         let position = theme.rect(cpu);
-        theme.reorder(cpu, ram, true);
+        assert!(theme.move_layer(Layer::Item(cpu), LayerDrop::Above(Layer::Item(ram))));
         assert_eq!(theme.items.last().unwrap().element(), cpu);
         assert_eq!(theme.rect(cpu), position);
+    }
+
+    #[test]
+    fn moving_layers_between_groups_updates_membership_and_order() {
+        let mut theme = Theme::default();
+        let [a, b, c, d, e] =
+            ["A", "B", "C", "D", "E"].map(|name| theme.place_label(name.into(), Point::default()));
+        theme.group_selection(&[a, b]).unwrap();
+        theme.group_selection(&[c, d]).unwrap();
+        let (source, target) = (theme.group_of(a).unwrap(), theme.group_of(c).unwrap());
+        theme.set_aspect_lock(&[a, b], false);
+        theme.set_aspect_lock(&[c, d], false);
+        let order = |theme: &Theme| theme.items.iter().map(Item::element).collect::<Vec<_>>();
+        let geometry = theme.element_rects(&[a, b, c, d, e]);
+
+        assert!(!theme.move_layer(Layer::Group(source), LayerDrop::IntoGroup(target)));
+        assert!(theme.move_layer(Layer::Item(b), LayerDrop::IntoGroup(target)));
+        assert_eq!(order(&theme), [a, c, d, b, e]);
+        assert_eq!(theme.group_of(a), None);
+        assert_eq!(theme.group_of(b), Some(target));
+        assert_eq!(theme.unlocked_groups().collect::<Vec<_>>(), [target]);
+
+        assert!(theme.move_layer(Layer::Item(b), LayerDrop::Below(Layer::Item(c))));
+        assert_eq!(order(&theme), [a, b, c, d, e]);
+        assert_eq!(theme.group_of(b), Some(target));
+
+        assert!(theme.move_layer(Layer::Item(b), LayerDrop::Bottom));
+        assert_eq!(theme.group_of(b), None);
+        assert!(theme.move_layer(Layer::Group(target), LayerDrop::Above(Layer::Item(e))));
+        assert_eq!(order(&theme), [b, a, e, c, d]);
+        assert_eq!(theme.element_rects(&[a, b, c, d, e]), geometry);
+        assert_eq!(theme.aspect_lock(&[c, d]), Some(false));
+    }
+
+    #[test]
+    fn dropping_onto_an_item_groups_both_layers_or_joins_the_target_group() {
+        let mut theme = Theme::default();
+        let [a, b, c, d] =
+            ["A", "B", "C", "D"].map(|name| theme.place_label(name.into(), Point::default()));
+        theme.group_selection(&[c, d]).unwrap();
+        let existing = theme.group_of(c).unwrap();
+        let geometry = theme.element_rects(&[a, b, c, d]);
+
+        assert!(theme.move_layer(Layer::Item(a), LayerDrop::OntoItem(b)));
+        let created = theme.group_of(b).unwrap();
+        assert_ne!(created, existing);
+        assert_eq!(theme.group_of(a), Some(created));
+        assert_eq!(
+            theme.items.iter().map(Item::element).collect::<Vec<_>>(),
+            [b, a, c, d]
+        );
+
+        assert!(theme.move_layer(Layer::Item(a), LayerDrop::OntoItem(c)));
+        assert_eq!(theme.group_of(a), Some(existing));
+        assert_eq!(theme.group_of(d), Some(existing));
+        assert_eq!(theme.group_of(b), None);
+        assert_eq!(
+            theme.items.iter().map(Item::element).collect::<Vec<_>>(),
+            [b, c, a, d]
+        );
+        assert_eq!(theme.element_rects(&[a, b, c, d]), geometry);
+        assert!(!theme.move_layer(Layer::Item(c), LayerDrop::OntoItem(c)));
+    }
+
+    #[test]
+    fn group_names_survive_duplication_and_do_not_leak_into_reused_groups() {
+        let mut theme = Theme::default();
+        let a = theme.place_label("A".into(), Point::default());
+        let b = theme.place_label("B".into(), Point::default());
+        theme.group_selection(&[a, b]).unwrap();
+        let group = theme.group_of(a).unwrap();
+        theme
+            .rename_layer(Layer::Group(group), "  Ventilation  ")
+            .unwrap();
+        assert!(theme.rename_layer(Layer::Group(group), "  ").is_err());
+        let copies = theme.duplicate_selection(&[a, b]).unwrap();
+        let copied_group = theme.group_of(copies[0]).unwrap();
+        assert_eq!(theme.group_name(group), "Ventilation");
+        assert_eq!(theme.group_name(copied_group), "Ventilation");
+
+        assert!(theme.move_layer(Layer::Item(a), LayerDrop::Bottom));
+        theme.group_selection(&[a, b]).unwrap();
+        assert_eq!(theme.group_of(a), Some(group));
+        assert_eq!(theme.group_name(group), tr!(GroupId, group = group));
+        assert_eq!(theme.group_name(copied_group), "Ventilation");
+    }
+
+    #[test]
+    fn dropping_below_an_interleaved_group_follows_the_tree_order() {
+        let mut theme = Theme::default();
+        let [a, b, c, d] =
+            ["A", "B", "C", "D"].map(|name| theme.place_label(name.into(), Point::default()));
+        theme.group_selection(&[a, c]).unwrap();
+        let group = Layer::Group(theme.group_of(a).unwrap());
+
+        assert!(theme.move_layer(Layer::Item(d), LayerDrop::Below(group)));
+        assert_eq!(
+            theme.items.iter().map(Item::element).collect::<Vec<_>>(),
+            [a, b, d, c]
+        );
+        assert_eq!(theme.group_of(d), None);
     }
 
     #[test]
@@ -2084,5 +2748,201 @@ mod tests {
                 Some(Rect::new(0, 0, 320, 480))
             );
         }
+    }
+
+    #[test]
+    fn group_elements_returns_all_members_and_removing_them_clears_group_metadata() {
+        let mut theme = Theme::default();
+        let a = theme.place_label("A".into(), Point { x: 40, y: 40 });
+        let b = theme.place_label("B".into(), Point { x: 140, y: 40 });
+        let c = theme.place_label("C".into(), Point { x: 40, y: 120 });
+        theme.group_selection(&[a, b]).unwrap();
+        let group = theme.group_of(a).unwrap();
+        theme.rename_layer(Layer::Group(group), "Header").unwrap();
+        theme.set_aspect_lock(&[a, b], false);
+
+        assert_eq!(theme.group_elements(group), vec![a, b]);
+        assert!(theme.group_elements(group + 1).is_empty());
+
+        for element in theme.group_elements(group) {
+            theme.remove(element);
+        }
+        assert_eq!(theme.items.len(), 1);
+        assert_eq!(theme.items[0].element(), c);
+        assert!(theme.unlocked_groups().next().is_none());
+        assert!(theme.named_groups().next().is_none());
+    }
+
+    #[test]
+    fn moving_background_snaps_to_screen_but_not_foreground_items() {
+        let image = Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 320, 480).unwrap();
+        let mut theme = Theme {
+            background: Some(Background::new(image, Rect::new(0, 0, 320, 480))),
+            ..Theme::default()
+        };
+        let label = theme.place_label("Titre".into(), Point { x: 120, y: 120 });
+        let item_x = theme.rect(label).unwrap().position.x;
+
+        // Moving background near the foreground item edge must not snap to it.
+        let guides = theme.move_element(Element::Background, Rect::new(item_x - 3, 20, 320, 480));
+        assert_eq!(guides.x, None);
+        assert_eq!(theme.rect(Element::Background).unwrap().position.x, item_x - 3);
+
+        // Moving background near screen edge still snaps to the screen.
+        let guides = theme.move_element(Element::Background, Rect::new(3, -2, 320, 480));
+        assert_eq!((guides.x, guides.y), (Some(0), Some(0)));
+        assert_eq!(
+            theme.rect(Element::Background).unwrap().position,
+            Point::default()
+        );
+    }
+
+    #[test]
+    fn screen_9_2_snaps_to_visible_bounds_and_visibility_checks_9_2_and_circular() {
+        let mut theme = Theme::default();
+        let p92 = Profile::from_display("9.2", "landscape").unwrap();
+        theme.change_profile(p92);
+        assert!(!p92.is_visible(Rect::new(100, 430, 80, 40)));
+        assert!(p92.is_visible(Rect::new(100, 422, 80, 40)));
+
+        let label = theme.place_label("Bas".into(), Point { x: 200, y: 300 });
+        let rect = theme.rect(label).unwrap();
+        let guides = theme.move_element(
+            label,
+            Rect::new(rect.position.x, 462 - rect.size.height + 3, rect.size.width, rect.size.height),
+        );
+        assert_eq!(guides.y, Some(462));
+        assert_eq!(theme.rect(label).unwrap().bottom(), 462);
+
+        let round = Profile::from_display("2.1", "portrait").unwrap();
+        assert!(round.is_visible(Rect::new(200, 200, 80, 80)));
+        assert!(!round.is_visible(Rect::new(0, 0, 40, 40)));
+    }
+
+    #[test]
+    fn labels_and_layer_names_normalize_unicode_spaces_and_reject_controls() {
+        let mut theme = Theme::default();
+        let label = theme.place_label("Temp".into(), Point { x: 100, y: 100 });
+        theme.set_label_text(label, "CPU\u{202f}:\u{00a0}42°C").unwrap();
+        assert_eq!(theme.item(label).unwrap().name(), "CPU : 42°C");
+        assert!(theme.set_label_text(label, "bad\ntext").is_err());
+
+        theme
+            .rename_layer(Layer::Item(label), "  Temp\u{00a0}CPU\u{202f}!  ")
+            .unwrap();
+        assert_eq!(
+            theme.layer_name(Layer::Item(label)).as_deref(),
+            Some("Temp CPU !")
+        );
+        assert!(theme.rename_layer(Layer::Item(label), "bad\x07name").is_err());
+    }
+
+    #[test]
+    fn catalog_fonts_and_item_font_setters_validate_native_and_imported_items() {
+        for choice in FONTS {
+            assert!(
+                valid_font_path(choice.path),
+                "invalid catalog font path: {}",
+                choice.path
+            );
+        }
+
+        let mut theme = Theme::default();
+        let label = theme.place_label("Titre".into(), Point { x: 100, y: 100 });
+        theme.set_font(label, Some("roboto/Roboto-Bold.ttf")).unwrap();
+        assert_eq!(theme.item(label).unwrap().font(), Some("roboto/Roboto-Bold.ttf"));
+        theme.set_font(label, Some(DEFAULT_FONT)).unwrap();
+        assert_eq!(theme.item(label).unwrap().font(), None);
+        assert!(theme.set_font(label, Some("../escape.ttf")).is_err());
+
+        theme.set_font_size(label, Some(22)).unwrap();
+        assert_eq!(theme.item(label).unwrap().explicit_font_size(), Some(22));
+        theme.set_font_size(label, None).unwrap();
+        assert_eq!(theme.item(label).unwrap().explicit_font_size(), None);
+        assert!(theme.set_font_size(label, Some(0)).is_err());
+        assert!(theme.set_font_size(label, Some(200)).is_err());
+
+        let imported = Item::from_layer(
+            Content::Label("Imp".into()),
+            Rect::new(10, 10, 100, 30),
+            DEFAULT_FOREGROUND,
+            Some(ImportedStyle {
+                font: Some("roboto/Roboto-Italic.ttf".into()),
+                font_size: Some(16),
+                ..ImportedStyle::default()
+            }),
+        );
+        let mut imported_theme = Theme::from_project(Profile::default(), None, vec![imported]).unwrap();
+        let elem = imported_theme.items[0].element();
+        imported_theme
+            .set_font(elem, Some("geforce/GeForce-Bold.ttf"))
+            .unwrap();
+        assert_eq!(
+            imported_theme.item(elem).unwrap().font(),
+            Some("geforce/GeForce-Bold.ttf")
+        );
+        assert!(imported_theme.item(elem).unwrap().font.is_none());
+        imported_theme.set_font_size(elem, Some(28)).unwrap();
+        assert_eq!(imported_theme.item(elem).unwrap().explicit_font_size(), Some(28));
+    }
+
+    #[test]
+    fn text_anchors_map_all_nine_positions_and_update_native_and_imported_items() {
+        let expected = [
+            (TextAlign::Left, VerticalAlign::Top, "lt"),
+            (TextAlign::Left, VerticalAlign::Middle, "lm"),
+            (TextAlign::Left, VerticalAlign::Bottom, "lb"),
+            (TextAlign::Center, VerticalAlign::Top, "mt"),
+            (TextAlign::Center, VerticalAlign::Middle, "mm"),
+            (TextAlign::Center, VerticalAlign::Bottom, "mb"),
+            (TextAlign::Right, VerticalAlign::Top, "rt"),
+            (TextAlign::Right, VerticalAlign::Middle, "rm"),
+            (TextAlign::Right, VerticalAlign::Bottom, "rb"),
+        ];
+        for (horizontal, vertical, code) in expected {
+            assert_eq!(text_anchor(horizontal, vertical), code);
+            assert_eq!(VerticalAlign::from_anchor(code), vertical);
+        }
+        assert_eq!(VerticalAlign::from_anchor("la"), VerticalAlign::Top);
+        assert_eq!(VerticalAlign::from_anchor("rs"), VerticalAlign::Bottom);
+
+        let mut theme = Theme::default();
+        let label = theme.place_label("Anchor".into(), Point { x: 100, y: 100 });
+        theme.set_alignment(label, TextAlign::Left).unwrap();
+        theme
+            .set_vertical_alignment(label, VerticalAlign::Top)
+            .unwrap();
+        let item = theme.item(label).unwrap();
+        assert_eq!(item.alignment(), TextAlign::Left);
+        assert_eq!(item.vertical_alignment(), VerticalAlign::Top);
+        theme.set_alignment(label, TextAlign::Center).unwrap();
+        theme
+            .set_vertical_alignment(label, VerticalAlign::Middle)
+            .unwrap();
+        assert!(theme.item(label).unwrap().alignment.is_none());
+        assert!(theme.item(label).unwrap().vertical_alignment.is_none());
+
+        let imported = Item::from_layer(
+            Content::Label("Imp".into()),
+            Rect::new(10, 10, 100, 30),
+            DEFAULT_FOREGROUND,
+            Some(ImportedStyle {
+                alignment: TextAlign::Right,
+                vertical_alignment: VerticalAlign::Bottom,
+                ..ImportedStyle::default()
+            }),
+        );
+        let mut imported_theme =
+            Theme::from_project(Profile::default(), None, vec![imported]).unwrap();
+        let elem = imported_theme.items[0].element();
+        imported_theme.set_alignment(elem, TextAlign::Left).unwrap();
+        imported_theme
+            .set_vertical_alignment(elem, VerticalAlign::Top)
+            .unwrap();
+        let updated = imported_theme.item(elem).unwrap();
+        assert_eq!(updated.alignment(), TextAlign::Left);
+        assert_eq!(updated.vertical_alignment(), VerticalAlign::Top);
+        assert!(updated.alignment.is_none());
+        assert!(updated.vertical_alignment.is_none());
     }
 }

@@ -42,6 +42,44 @@ catalog! {
         "Das aktuelle Projekt konnte nicht gespeichert werden.",
         "No se pudo guardar el proyecto actual.";
     NewProject => "New project", "Nouveau projet", "Neues Projekt", "Nuevo proyecto";
+    RenameProject => "Rename", "Renommer", "Umbenennen", "Renombrar";
+    RenameProjectTitle => "Rename project", "Renommer le projet", "Projekt umbenennen", "Renombrar proyecto";
+    RenameProjectHelp =>
+        "Rename the current project file",
+        "Renommer le fichier du projet actuel",
+        "Die aktuelle Projektdatei umbenennen",
+        "Renombrar el archivo del proyecto actual";
+    ProjectNameLabel => "Project name", "Nom du projet", "Projektname", "Nombre del proyecto";
+    ProjectRenamed =>
+        "Project renamed to “{name}”.",
+        "Projet renommé en « {name} ».",
+        "Projekt in „{name}“ umbenannt.",
+        "Proyecto renombrado a «{name}».";
+    ProjectNameEmpty =>
+        "Enter a project name.",
+        "Saisissez un nom de projet.",
+        "Geben Sie einen Projektnamen ein.",
+        "Introduce un nombre de proyecto.";
+    ProjectNameInvalid =>
+        "The project name cannot contain path separators, control characters, or start with a dot.",
+        "Le nom du projet ne peut pas contenir de séparateurs de chemin ou de caractères de contrôle, ni commencer par un point.",
+        "Der Projektname darf keine Pfadtrennzeichen oder Steuerzeichen enthalten und nicht mit einem Punkt beginnen.",
+        "El nombre del proyecto no puede contener separadores de ruta ni caracteres de control, ni empezar por un punto.";
+    ProjectNameTooLong =>
+        "The project name must be at most 100 characters.",
+        "Le nom du projet doit contenir au maximum 100 caractères.",
+        "Der Projektname darf höchstens 100 Zeichen lang sein.",
+        "El nombre del proyecto puede tener como máximo 100 caracteres.";
+    ProjectNameExists =>
+        "A project with this name already exists.",
+        "Un projet portant ce nom existe déjà.",
+        "Ein Projekt mit diesem Namen existiert bereits.",
+        "Ya existe un proyecto con este nombre.";
+    RenameError =>
+        "Could not rename the project: {error}",
+        "Impossible de renommer le projet : {error}",
+        "Projekt konnte nicht umbenannt werden: {error}",
+        "No se pudo renombrar el proyecto: {error}";
     ProjectOpened => "Project opened.", "Projet ouvert.", "Projekt geöffnet.", "Proyecto abierto.";
     ThemeImported =>
         "Theme imported into a new project.",
@@ -122,12 +160,9 @@ catalog! {
         "Niveau de zoom · Ctrl + molette",
         "Zoomstufe · Strg + Mausrad",
         "Nivel de zoom · Ctrl + rueda del ratón";
+    ZoomOut => "Zoom out", "Réduire le zoom", "Verkleinern", "Reducir el zoom";
+    ZoomIn => "Zoom in", "Augmenter le zoom", "Vergrößern", "Aumentar el zoom";
     Distribute => "Distribute", "Répartir", "Verteilen", "Distribuir";
-    DistributeHelp =>
-        "Distribute at least three items along one axis",
-        "Répartir au moins trois objets sur un axe",
-        "Mindestens drei Elemente auf einer Achse verteilen",
-        "Distribuir al menos tres elementos en un eje";
     Undo => "Undo", "Annuler", "Rückgängig", "Deshacer";
     UndoHelp =>
         "Undo the last change (Ctrl+Z)",
@@ -202,29 +237,93 @@ catalog! {
         "Thème de couleur de l’interface",
         "Farbschema der Oberfläche",
         "Tema de color de la interfaz";
-    DraggableBlocks =>
-        "Drag blocks onto the canvas",
-        "Blocs à glisser",
-        "Blöcke zum Ziehen",
-        "Bloques para arrastrar";
+    RibbonFile => "File", "Fichier", "Datei", "Archivo";
+    RibbonHome => "Home", "Accueil", "Start", "Inicio";
+    RibbonProject => "Project", "Projet", "Projekt", "Proyecto";
+    RibbonInsert => "Insert", "Insérer", "Einfügen", "Insertar";
+    RibbonBlocks => "Blocks", "Blocs", "Blöcke", "Bloques";
+    RibbonArrange => "Arrange", "Organiser", "Anordnen", "Organizar";
+    RibbonLayout => "Layout", "Disposition", "Anordnung", "Disposición";
+    RibbonView => "View", "Affichage", "Ansicht", "Vista";
+    RibbonScreen => "Screen", "Écran", "Bildschirm", "Pantalla";
+    RibbonZoom => "Zoom", "Zoom", "Zoom", "Zoom";
+    RibbonMetrics => "Metrics", "Métriques", "Messwerte", "Métricas";
+    RibbonContent => "Content", "Contenu", "Inhalt", "Contenido";
+    RibbonText => "Text", "Texte", "Text", "Texto";
+    RibbonProcessor => "Processor", "Processeur", "Prozessor", "Procesador";
+    RibbonGraphics => "Graphics card", "Carte graphique", "Grafikkarte", "Tarjeta gráfica";
+    RibbonMemory => "Memory", "Mémoire vive", "Arbeitsspeicher", "Memoria";
+    RibbonDisk => "Disk", "Disque", "Laufwerk", "Disco";
+    RibbonEthernet => "Ethernet", "Ethernet", "Ethernet", "Ethernet";
+    RibbonWifi => "Wi-Fi", "Wi-Fi", "WLAN", "Wi-Fi";
+    RibbonClock => "Clock", "Horloge", "Uhr", "Reloj";
+    RibbonSystem => "System", "Système", "System", "Sistema";
+    CollapseRibbon => "Collapse ribbon", "Réduire le ruban", "Menüband einklappen", "Contraer la cinta";
+    ExpandRibbon => "Expand ribbon", "Développer le ruban", "Menüband ausklappen", "Expandir la cinta";
     Essentials => "Essentials", "Essentiels", "Grundlagen", "Esenciales";
     CpuAndGpu => "CPU and GPU", "CPU et GPU", "CPU und GPU", "CPU y GPU";
     MemoryAndDisk => "Memory and disk", "Mémoire et disque", "Speicher und Laufwerk", "Memoria y disco";
     Network => "Network", "Réseau", "Netzwerk", "Red";
     DateAndTime => "Date and time", "Date et heure", "Datum und Uhrzeit", "Fecha y hora";
-    BlockCategory => "Block category", "Catégorie des blocs", "Blockkategorie", "Categoría de bloques";
     BackgroundHelp =>
         "Choose an image or drop it on the canvas",
         "Choisissez une image ou déposez-la sur le canevas",
         "Wählen Sie ein Bild aus oder legen Sie es auf der Arbeitsfläche ab",
         "Elige una imagen o suéltala en el lienzo";
     Layers => "Layers", "Calques", "Ebenen", "Capas";
+    ExpandLayers => "Expand group", "Déplier le groupe", "Gruppe aufklappen", "Expandir grupo";
+    CollapseLayers => "Collapse group", "Replier le groupe", "Gruppe einklappen", "Contraer grupo";
+    DropOutsideGroup => "Drop outside the group", "Déposer hors du groupe", "Außerhalb der Gruppe ablegen", "Soltar fuera del grupo";
+    LayerNameLength =>
+        "The name must contain 1 to 80 printable characters.",
+        "Le nom doit contenir de 1 à 80 caractères imprimables.",
+        "Der Name muss 1 bis 80 druckbare Zeichen enthalten.",
+        "El nombre debe contener entre 1 y 80 caracteres imprimibles.";
     DropToDelete =>
         "Drop a layer to delete it",
         "Déposer un calque à supprimer",
         "Ebene zum Löschen hier ablegen",
         "Suelta una capa para eliminarla";
-    Appearance => "Appearance", "Apparence", "Darstellung", "Apariencia";
+    BlockSettings => "Block settings", "Réglages du bloc", "Blockeinstellungen", "Ajustes del bloque";
+    BlockSettingsHint =>
+        "Select a block to edit it.",
+        "Sélectionnez un bloc pour le modifier.",
+        "Wählen Sie einen Block zum Bearbeiten aus.",
+        "Selecciona un bloque para editarlo.";
+    BlockText => "Label text", "Texte du libellé", "Beschriftungstext", "Texto de la etiqueta";
+    ApplyLabelText => "Apply", "Appliquer", "Übernehmen", "Aplicar";
+    BlockStyle => "Style", "Style", "Stil", "Estilo";
+    BlockColor => "Color", "Couleur", "Farbe", "Color";
+    BlockFont => "Font", "Police", "Schriftart", "Fuente";
+    BlockFontSize => "Size (px)", "Taille (px)", "Größe (px)", "Tamaño (px)";
+    FontSizeAuto => "Auto", "Auto", "Auto", "Auto";
+    FontSizeAutoHelp =>
+        "Fit text size automatically to the block",
+        "Adapter automatiquement la taille du texte au bloc",
+        "Textgröße automatisch an den Block anpassen",
+        "Ajustar automáticamente el tamaño del texto al bloque";
+    InvalidFont =>
+        "The selected font is invalid.",
+        "La police sélectionnée est invalide.",
+        "Die ausgewählte Schriftart ist ungültig.",
+        "La fuente seleccionada no es válida.";
+    InvalidFontSize =>
+        "Enter a font size between 1 and 128 px.",
+        "Saisissez une taille de police entre 1 et 128 px.",
+        "Geben Sie eine Schriftgröße zwischen 1 und 128 px ein.",
+        "Introduce un tamaño de fuente entre 1 y 128 px.";
+    BlockAnchor => "Text anchor", "Ancrage du texte", "Textverankerung", "Anclaje del texto";
+    AnchorHorizontal => "Horizontal", "Horizontal", "Horizontal", "Horizontal";
+    AnchorVertical => "Vertical", "Vertical", "Vertikal", "Vertical";
+    AnchorLeft => "Left", "Gauche", "Links", "Izquierda";
+    AnchorCenter => "Center", "Centré", "Zentriert", "Centrado";
+    AnchorRight => "Right", "Droite", "Rechts", "Derecha";
+    AnchorTop => "Top", "Haut", "Oben", "Arriba";
+    AnchorMiddle => "Middle", "Milieu", "Mitte", "Medio";
+    AnchorBottom => "Bottom", "Bas", "Unten", "Abajo";
+    ShowBlockBackground => "Show block background", "Afficher le fond du bloc", "Blockhintergrund anzeigen", "Mostrar fondo del bloque";
+    ShowMetricLabel => "Show metric label", "Afficher le libellé", "Messwertbezeichnung anzeigen", "Mostrar etiqueta de medición";
+    DragAppearance => "Drag styles and colors", "Glisser les styles et couleurs", "Stile und Farben ziehen", "Arrastrar estilos y colores";
     DropMetricStyle =>
         "Drag this style onto a metric",
         "Glissez ce style sur un bloc de mesure",
@@ -255,13 +354,53 @@ catalog! {
         "Copier les deux dimensions",
         "Breite und Höhe angleichen",
         "Igualar anchura y altura";
-    Horizontally => "Horizontally", "Horizontalement", "Horizontal", "Horizontalmente";
-    Vertically => "Vertically", "Verticalement", "Vertikal", "Verticalmente";
+    DistributeHorizontally =>
+        "Distribute horizontally",
+        "Répartir horizontalement",
+        "Horizontal verteilen",
+        "Distribuir horizontalmente";
+    DistributeVertically =>
+        "Distribute vertically",
+        "Répartir verticalement",
+        "Vertikal verteilen",
+        "Distribuir verticalmente";
     GroupObjects => "Group", "Grouper", "Gruppieren", "Agrupar";
     Ungroup => "Ungroup", "Dégrouper", "Gruppierung aufheben", "Desagrupar";
     Group => "Group", "Groupe", "Gruppe", "Grupo";
     Canvas => "Canvas", "Canevas", "Arbeitsfläche", "Lienzo";
+    ObjectOutlines => "Outlines", "Pourtours", "Umrisse", "Contornos";
+    ShowObjectOutlines =>
+        "Show object outlines",
+        "Afficher le pourtour des objets",
+        "Objektumrisse anzeigen",
+        "Mostrar el contorno de los objetos";
+    HideObjectOutlines =>
+        "Hide object outlines",
+        "Masquer le pourtour des objets",
+        "Objektumrisse ausblenden",
+        "Ocultar el contorno de los objetos";
     SimulatedPreview => "Simulated preview", "Aperçu simulé", "Simulierte Vorschau", "Vista previa simulada";
+    OpenPreview => "Preview", "Aperçu", "Vorschau", "Vista previa";
+    ClosePreview => "Back to editing", "Revenir à l’édition", "Zurück zur Bearbeitung", "Volver a la edición";
+    PreviewScenario => "Preview scenario", "Scénario d’aperçu", "Vorschauszenario", "Escenario de vista previa";
+    PreviewIdle => "Idle", "Repos", "Leerlauf", "En reposo";
+    PreviewLoad => "Under load", "En charge", "Unter Last", "Bajo carga";
+    PreviewMaximum => "Maximum values", "Valeurs maximales", "Maximalwerte", "Valores máximos";
+    ExitPreviewToEdit =>
+        "Return to editing to change the theme.",
+        "Revenez à l’édition pour modifier le thème.",
+        "Kehren Sie zur Bearbeitung zurück, um das Theme zu ändern.",
+        "Vuelve a la edición para modificar el tema.";
+    ThemeChecks => "Theme checks", "Vérification du thème", "Theme-Prüfung", "Comprobación del tema";
+    ChecksReady => "Theme ready", "Thème prêt", "Theme bereit", "Tema listo";
+    ChecksReadyDetail =>
+        "The theme passes the export checks.",
+        "Le thème passe les vérifications d’export.",
+        "Das Theme hat die Exportprüfungen bestanden.",
+        "El tema cumple las comprobaciones de exportación.";
+    ChecksEmpty => "Empty theme", "Thème vide", "Leeres Theme", "Tema vacío";
+    ChecksOne => "1 issue", "1 problème", "1 Problem", "1 problema";
+    ChecksCount => "{count} issues", "{count} problèmes", "{count} Probleme", "{count} problemas";
     DropImageOrItem =>
         "Drop an image or item",
         "Déposez une image ou un élément",
@@ -708,6 +847,11 @@ catalog! {
         "Déplacez « {first} » ou « {second} » pour séparer leurs zones.",
         "Verschieben Sie „{first}“ oder „{second}“, damit sich ihre Bereiche nicht überschneiden.",
         "Mueve «{first}» o «{second}» para evitar que sus áreas se solapen.";
+    ItemOutsideVisibleArea =>
+        "Move “{item}” inside the visible area of this screen.",
+        "Déplacez « {item} » dans la zone visible de cet écran.",
+        "Verschieben Sie „{item}“ in den sichtbaren Bereich dieses Bildschirms.",
+        "Mueve «{item}» dentro del área visible de esta pantalla.";
     MetricCpu => "CPU", "CPU", "CPU", "CPU";
     MetricGpu => "GPU", "GPU", "GPU", "GPU";
     MetricRam => "RAM", "RAM", "RAM", "RAM";
@@ -716,6 +860,7 @@ catalog! {
     MetricGpuTemperature => "GPU temp.", "Temp. GPU", "GPU-Temp.", "Temp. GPU";
     MetricCpuFan => "CPU fan", "Vent. CPU", "CPU-Lüfter", "Vent. CPU";
     MetricGpuFan => "GPU fan", "Vent. GPU", "GPU-Lüfter", "Vent. GPU";
+    MetricGpuMemoryUsed => "VRAM used", "VRAM utilisée", "VRAM belegt", "VRAM usada";
     MetricRamUsed => "RAM used", "RAM utilisée", "RAM belegt", "RAM usada";
     MetricRamFree => "RAM free", "RAM libre", "RAM frei", "RAM libre";
     MetricRamTotal => "Total RAM", "RAM totale", "RAM gesamt", "RAM total";
@@ -730,4 +875,42 @@ catalog! {
     MetricDate => "Date", "Date", "Datum", "Fecha";
     MetricTime => "Time", "Heure", "Uhrzeit", "Hora";
     MetricUptime => "Uptime", "Uptime", "Laufzeit", "Tiempo activo";
+    About => "About", "À propos", "Über", "Acerca de";
+    AboutTitle => "About Turing Screen Design", "À propos de Turing Screen Design", "Über Turing Screen Design", "Acerca de Turing Screen Design";
+    AboutDescription =>
+        "Standalone theme editor for Turing Smart Screen Python, built with Rust and GTK4.",
+        "Éditeur autonome de thèmes pour Turing Smart Screen Python, écrit en Rust avec GTK4.",
+        "Eigenständiger Design-Editor für Turing Smart Screen Python, entwickelt mit Rust und GTK4.",
+        "Editor independiente de temas para Turing Smart Screen Python, escrito en Rust con GTK4.";
+    AboutUpdateTooltip =>
+        "About · Update {version} available",
+        "À propos · Mise à jour {version} disponible",
+        "Über · Update {version} verfügbar",
+        "Acerca de · Actualización {version} disponible";
+    InstalledVersion => "Installed version", "Version installée", "Installierte Version", "Versión instalada";
+    GitHubVersion => "GitHub version", "Version sur GitHub", "GitHub-Version", "Versión en GitHub";
+    GitHubRepository => "GitHub repository", "Dépôt GitHub", "GitHub-Repository", "Repositorio de GitHub";
+    Compatibility => "Compatibility", "Compatibilité", "Kompatibilität", "Compatibilidad";
+    CheckingUpdates => "Checking…", "Vérification…", "Wird geprüft …", "Comprobando…";
+    UpToDate => "Up to date", "À jour", "Aktuell", "Actualizado";
+    UpdateCheckFailed => "Unavailable", "Indisponible", "Nicht verfügbar", "No disponible";
+    CheckForUpdates => "Check again", "Vérifier à nouveau", "Erneut prüfen", "Comprobar de nuevo";
+    UpdateAvailableTitle =>
+        "New version available: {version}",
+        "Nouvelle version disponible : {version}",
+        "Neue Version verfügbar: {version}",
+        "Nueva versión disponible: {version}";
+    UpdateAvailableDetail =>
+        "You are using {current}. {latest} is available on GitHub.",
+        "Vous utilisez {current}. La version {latest} est disponible sur GitHub.",
+        "Sie verwenden {current}. {latest} ist auf GitHub verfügbar.",
+        "Estás usando {current}. {latest} está disponible en GitHub.";
+    UpdateAvailableBanner =>
+        "A new version ({version}) is available on GitHub.",
+        "Une nouvelle version ({version}) est disponible sur GitHub.",
+        "Eine neue Version ({version}) ist auf GitHub verfügbar.",
+        "Hay una nueva versión ({version}) disponible en GitHub.";
+    ViewRelease => "View release", "Voir la version", "Release ansehen", "Ver versión";
+    Dismiss => "Dismiss", "Masquer", "Ausblenden", "Ocultar";
+    Close => "Close", "Fermer", "Schließen", "Cerrar";
 }

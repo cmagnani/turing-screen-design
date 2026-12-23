@@ -1,6 +1,25 @@
 use crate::i18n::{self, Message, tr};
 use crate::theme::Presentation;
 
+#[derive(Clone, Copy)]
+pub enum Scenario {
+    Idle,
+    Load,
+    Maximum,
+}
+
+impl Scenario {
+    pub const ALL: [Self; 3] = [Self::Idle, Self::Load, Self::Maximum];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => tr!(PreviewIdle),
+            Self::Load => tr!(PreviewLoad),
+            Self::Maximum => tr!(PreviewMaximum),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Metric {
     Cpu,
@@ -11,6 +30,7 @@ pub enum Metric {
     GpuTemperature,
     CpuFan,
     GpuFan,
+    GpuMemoryUsed,
     RamUsed,
     RamFree,
     RamTotal,
@@ -56,7 +76,7 @@ macro_rules! spec {
 
 impl Metric {
     pub const GROUPS: [&str; 7] = ["CPU", "GPU", "MEMORY", "DISK", "NET", "DATE", "UPTIME"];
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Cpu,
         Self::Gpu,
         Self::Ram,
@@ -65,6 +85,7 @@ impl Metric {
         Self::GpuTemperature,
         Self::CpuFan,
         Self::GpuFan,
+        Self::GpuMemoryUsed,
         Self::RamUsed,
         Self::RamFree,
         Self::RamTotal,
@@ -170,6 +191,17 @@ impl Metric {
                 50.0,
                 100,
                 All
+            ),
+            Self::GpuMemoryUsed => spec!(
+                MetricGpuMemoryUsed,
+                "VRAM utilisée",
+                ["GPU", "MEMORY_USED"],
+                "TEXT",
+                "8192 M",
+                "99999 M",
+                0.0,
+                100,
+                Text
             ),
             Self::RamUsed => spec!(
                 MetricRamUsed,
@@ -298,7 +330,7 @@ impl Metric {
                 ["DATE", "DAY"],
                 "TEXT",
                 tr!(DateSample),
-                tr!(DateFitting),
+                "28 sept. 2023",
                 0.0,
                 100,
                 Text
@@ -320,7 +352,7 @@ impl Metric {
                 ["UPTIME", "FORMATTED"],
                 "TEXT",
                 tr!(UptimeSample),
-                tr!(UptimeFitting),
+                "999 days, 23:59:59",
                 0.0,
                 100,
                 Text
@@ -345,20 +377,57 @@ impl Metric {
     pub fn scale_max(self) -> i32 {
         self.spec().max
     }
-    pub fn simulated_text(self) -> &'static str {
-        self.spec().sample
+    pub fn simulated_text(self, scenario: Scenario) -> &'static str {
+        match scenario {
+            Scenario::Idle => self
+                .idle_sample()
+                .map_or_else(|| self.spec().sample, |(text, _)| text),
+            Scenario::Load => self.spec().sample,
+            Scenario::Maximum => match self {
+                Self::Date => tr!(DateFitting),
+                Self::Uptime => tr!(UptimeFitting),
+                _ => self.fitting_text(),
+            },
+        }
     }
     pub fn fitting_text(self) -> &'static str {
         self.spec().fitting
     }
 
-    pub fn simulated_value(self, style: Presentation) -> f64 {
-        let value = self.spec().number;
+    pub fn simulated_value(self, scenario: Scenario, style: Presentation) -> f64 {
+        let value = match scenario {
+            Scenario::Idle => self
+                .idle_sample()
+                .map_or_else(|| self.spec().number, |(_, value)| value),
+            Scenario::Load => self.spec().number,
+            Scenario::Maximum => f64::from(self.scale_max()),
+        };
         if style == Presentation::Bar {
             value.trunc()
         } else {
             value
         }
+    }
+
+    fn idle_sample(self) -> Option<(&'static str, f64)> {
+        Some(match self {
+            Self::Cpu => ("5%", 5.0),
+            Self::Gpu => ("2%", 2.0),
+            Self::Ram => ("12%", 12.0),
+            Self::CpuFrequency => ("0.80 GHz", 0.8),
+            Self::CpuTemperature => ("38°C", 38.0),
+            Self::GpuTemperature => ("34°C", 34.0),
+            Self::CpuFan => ("25%", 25.0),
+            Self::GpuFan => ("0%", 0.0),
+            Self::GpuMemoryUsed => ("2048 M", 0.0),
+            Self::RamUsed => ("8192 M", 0.0),
+            Self::RamFree => ("57344 M", 0.0),
+            Self::EthernetDownload
+            | Self::EthernetUpload
+            | Self::WifiDownload
+            | Self::WifiUpload => ("0 B/s", 0.0),
+            _ => return None,
+        })
     }
 
     pub fn key(self, style: Presentation) -> &'static str {
@@ -378,5 +447,18 @@ impl Metric {
             Formats::TextAndHistory => matches!(style, Presentation::Value | Presentation::History),
             Formats::Text => style == Presentation::Value,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitting_text_is_locale_independent_and_covers_upstream_formats() {
+        assert_eq!(Metric::Date.fitting_text(), "28 sept. 2023");
+        assert!(Metric::Date.fitting_text().chars().count() > 10);
+        assert_eq!(Metric::Uptime.fitting_text(), "999 days, 23:59:59");
+        assert_eq!(Metric::Uptime.fitting_text().chars().count(), 18);
     }
 }

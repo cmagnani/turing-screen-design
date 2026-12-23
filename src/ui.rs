@@ -10,14 +10,24 @@ use gtk::{gdk, gio, glib};
 use crate::appearance::Palette;
 use crate::export;
 use crate::i18n::{self, Message, tr};
+use crate::metric::Scenario;
 use crate::project::{self, Project};
-use crate::render::{CanvasZoom, Viewport, draw_editor};
+use crate::render::{CanvasMode, CanvasZoom, Viewport, draw_editor, item_font_size};
 use crate::settings::{LanguageChoice, Preferences};
 use crate::theme::{
-    Axis, Color, Content, Edge, Element, GeometryField, Guides, Metric, ObjectOperation, Point,
-    Presentation, Profile, Rect, ScreenFormat, Size, Theme,
+    self, Axis, Color, Content, Edge, Element, GeometryField, Guides, Item, Layer, LayerDrop,
+    Metric, ObjectOperation, Point, Presentation, Profile, Rect, ScreenFormat, Size, TextAlign,
+    Theme, VerticalAlign, radial_text_rect,
 };
 use crate::theme_import;
+
+mod about;
+mod icons;
+mod layers;
+mod ribbon;
+
+use self::icons::Icon;
+use self::layers::LayerTree;
 
 const GEOMETRY_FIELDS: [(GeometryField, Option<&str>, Message); 4] = [
     (GeometryField::X, Some("X"), Message::HorizontalPosition),
@@ -33,7 +43,7 @@ enum Tile {
     Label,
     Presentation(Presentation),
     Color(Color),
-    Layer(Element),
+    Layer(Layer),
 }
 
 #[derive(Clone, Copy)]
@@ -44,22 +54,81 @@ enum ObjectCommand {
     Ungroup,
 }
 
+const ALIGN_COMMANDS: &[(Message, ObjectCommand)] = &[
+    (
+        Message::AlignLeft,
+        ObjectCommand::Arrange(ObjectOperation::Horizontal(Edge::Start)),
+    ),
+    (
+        Message::CenterHorizontally,
+        ObjectCommand::Arrange(ObjectOperation::Horizontal(Edge::Center)),
+    ),
+    (
+        Message::AlignRight,
+        ObjectCommand::Arrange(ObjectOperation::Horizontal(Edge::End)),
+    ),
+    (
+        Message::AlignTop,
+        ObjectCommand::Arrange(ObjectOperation::Vertical(Edge::Start)),
+    ),
+    (
+        Message::CenterVertically,
+        ObjectCommand::Arrange(ObjectOperation::Vertical(Edge::Center)),
+    ),
+    (
+        Message::AlignBottom,
+        ObjectCommand::Arrange(ObjectOperation::Vertical(Edge::End)),
+    ),
+];
+
+const SIZE_COMMANDS: &[(Message, ObjectCommand)] = &[
+    (
+        Message::CopyWidth,
+        ObjectCommand::Arrange(ObjectOperation::SameWidth),
+    ),
+    (
+        Message::CopyHeight,
+        ObjectCommand::Arrange(ObjectOperation::SameHeight),
+    ),
+    (
+        Message::CopySize,
+        ObjectCommand::Arrange(ObjectOperation::SameSize),
+    ),
+];
+
+const DISTRIBUTE_COMMANDS: &[(Message, ObjectCommand)] = &[
+    (
+        Message::DistributeHorizontally,
+        ObjectCommand::Distribute(Axis::Horizontal),
+    ),
+    (
+        Message::DistributeVertically,
+        ObjectCommand::Distribute(Axis::Vertical),
+    ),
+];
+
 struct Editor {
     project: RefCell<Project>,
     preferences: Cell<Preferences>,
     drag: RefCell<Option<Drag>>,
     save_timer: RefCell<Option<glib::SourceId>>,
     undo_action: gio::SimpleAction,
+    align_action: gio::SimpleAction,
+    size_action: gio::SimpleAction,
+    distribute_action: gio::SimpleAction,
     group_action: gio::SimpleAction,
     ungroup_action: gio::SimpleAction,
     selection: RefCell<Vec<Element>>,
-    object_controls: glib::WeakRef<gtk::Box>,
-    distribute_menu: glib::WeakRef<gtk::MenuButton>,
     selection_hint: glib::WeakRef<gtk::Label>,
     geometry: [glib::WeakRef<gtk::Entry>; 4],
     aspect_lock: glib::WeakRef<gtk::ToggleButton>,
     temporary_aspect_lock: Cell<bool>,
     syncing_geometry: Cell<bool>,
+    blocks: BlockControls,
+    checks: ThemeChecks,
+    preview: Cell<Option<Scenario>>,
+    preview_button: glib::WeakRef<gtk::ToggleButton>,
+    show_outlines: Cell<bool>,
     guides: Cell<Guides>,
     zoom: Cell<CanvasZoom>,
     zoom_level: glib::WeakRef<gtk::Label>,
@@ -69,9 +138,9 @@ struct Editor {
     empty: glib::WeakRef<gtk::Box>,
     profile: glib::WeakRef<gtk::Label>,
     profile_menu: glib::WeakRef<gtk::DropDown>,
-    orientation_menu: glib::WeakRef<gtk::DropDown>,
+    orientation_action: gio::SimpleAction,
     save_status: glib::WeakRef<gtk::Label>,
-    layers: glib::WeakRef<gtk::Box>,
+    layers: LayerTree,
     status: glib::WeakRef<gtk::Label>,
 }
 
@@ -123,6 +192,16 @@ impl Editor {
         self.draw();
     }
 
+    fn scroll_zoom(&self, area: Size, cursor: Option<(f64, f64)>, delta: f64) {
+        let center = (f64::from(area.width) / 2.0, f64::from(area.height) / 2.0);
+        let screen = self.project.borrow().theme.profile.size();
+        self.set_zoom(
+            self.zoom
+                .get()
+                .scrolled(area, screen, cursor.unwrap_or(center), delta),
+        );
+    }
+
     fn set_space_held(&self, held: bool) {
         if self.space_held.replace(held) != held
             && self.drag.borrow().is_none()
@@ -134,7 +213,8 @@ impl Editor {
 
     fn save_soon(self: &Rc<Self>) {
         let project = self.project.borrow();
-        self.undo_action.set_enabled(project.can_undo());
+        self.undo_action
+            .set_enabled(self.preview.get().is_none() && project.can_undo());
         if !project.is_dirty() {
             return;
         }
@@ -161,9 +241,17 @@ impl Editor {
 
     fn save_now(&self) -> bool {
         self.stop_save_timer();
-        match self.project.borrow_mut().save(&project::directory()) {
+        let result = self.project.borrow_mut().save(&project::directory());
+        match result {
             Ok(Some(saved)) => {
-                let name = saved.path.file_stem().unwrap_or_default().to_string_lossy();
+                let name = self.project.borrow().name().unwrap_or_else(|| {
+                    saved
+                        .path
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                });
                 let verb = if saved.copied {
                     tr!(CopySaved)
                 } else {
@@ -181,11 +269,57 @@ impl Editor {
         }
     }
 
+    fn rename_project(&self, new_name: &str) -> Result<String, String> {
+        self.cancel_drag();
+        self.stop_save_timer();
+        let result = self
+            .project
+            .borrow_mut()
+            .rename(&project::directory(), new_name);
+        match result {
+            Ok(path) => {
+                let name = path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                self.show_saved(&format!("{} · {name}", tr!(Saved)), Some(&path));
+                Ok(name)
+            }
+            Err(error) => Err(
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::InvalidData | std::io::ErrorKind::AlreadyExists
+                ) {
+                    error.to_string()
+                } else {
+                    tr!(RenameError, error = error)
+                },
+            ),
+        }
+    }
+
     fn show_saved(&self, message: &str, path: Option<&Path>) {
         if let Some(status) = self.save_status.upgrade() {
             status.set_label(message);
             let path = path.map(|path| path.to_string_lossy());
             status.set_tooltip_text(path.as_deref());
+        }
+    }
+
+    fn exit_preview(&self) {
+        if let Some(button) = self.preview_button.upgrade()
+            && button.is_active()
+        {
+            button.set_active(false);
+        }
+    }
+
+    fn open_path(self: &Rc<Self>, path: &Path) -> Result<String, String> {
+        if project::is_project(path) {
+            self.switch_project(Some(path))
+        } else {
+            self.import_theme(path)
         }
     }
 
@@ -198,13 +332,15 @@ impl Editor {
             Some(path) => Project::open(path).map_err(|error| tr!(OpenError, error = error))?,
             None => Project::new(self.preferences.get().profile),
         };
-        if let Some(path) = project.path() {
-            let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            self.show_saved(&tr!(ProjectOpenedName, name = name), Some(path));
+        let detached = path.is_some() && project.path().is_none();
+        if let Some(name) = project.name() {
+            self.show_saved(&tr!(ProjectOpenedName, name = name), project.path());
         } else {
             self.show_saved(tr!(NewProject), None);
         }
-        let message = if path.is_some() {
+        let message = if detached {
+            tr!(ThemeImported)
+        } else if path.is_some() {
             tr!(ProjectOpened)
         } else {
             ""
@@ -219,7 +355,9 @@ impl Editor {
         if !self.save_now() {
             return Err(tr!(CurrentProjectUnsaved).into());
         }
-        self.show_project(Project::imported(imported.theme));
+        let mut project = Project::imported(imported.theme);
+        project.set_name(imported.name);
+        self.show_project(project);
         self.save_soon();
         Ok(if imported.skipped == 0 {
             tr!(ThemeImported).into()
@@ -234,7 +372,9 @@ impl Editor {
         }
         self.cancel_drag();
         self.save_soon();
-        let directory = export::export(&self.project.borrow().theme, path)
+        let project = self.project.borrow();
+        let name = project.name();
+        let directory = export::export(&project.theme, path, name.as_deref())
             .map_err(|error| tr!(ExportError, error = error))?;
         Ok(tr!(ThemeCreated, path = directory.display()))
     }
@@ -253,8 +393,10 @@ impl Editor {
     fn show_project(self: &Rc<Self>, project: Project) {
         *self.project.borrow_mut() = project;
         self.selection.borrow_mut().clear();
+        self.layers.reset_collapsed();
         self.temporary_aspect_lock.set(true);
         self.zoom.set(CanvasZoom::default());
+        self.exit_preview();
         self.refresh();
     }
 
@@ -337,50 +479,18 @@ impl Editor {
             profile.set_tooltip_text(detail.as_deref());
         }
         if let Some(empty) = self.empty.upgrade() {
-            empty.set_visible(theme.is_empty());
+            empty.set_visible(self.preview.get().is_none() && theme.is_empty());
         }
-        if let Some(layers) = self.layers.upgrade() {
-            while let Some(row) = layers.first_child() {
-                layers.remove(&row);
-            }
-            for item in theme.items.iter().rev() {
-                let glyph = match item.content {
-                    Content::Label(_) => "format-text-plaintext-symbolic",
-                    Content::Metric(metric, _) => metric_appearance(metric).0,
-                };
-                layers.append(&layer_row(
-                    self,
-                    item.element(),
-                    &item.name(),
-                    glyph,
-                    item.group,
-                ));
-            }
-            if theme.background.is_some() {
-                layers.append(&layer_row(
-                    self,
-                    Element::Background,
-                    tr!(Background),
-                    "image-x-generic-symbolic",
-                    None,
-                ));
-            }
-            if theme.is_empty() {
-                layers.append(&wrapping_label(tr!(EmptyLayers), "secondary"));
-            }
-        }
-        self.undo_action.set_enabled(project.can_undo());
+        self.layers.refresh(self, theme);
         drop(project);
-        for (menu, index) in [
-            (&self.profile_menu, current.screen().index()),
-            (&self.orientation_menu, u32::from(current.is_landscape())),
-        ] {
-            if let Some(menu) = menu.upgrade()
-                && menu.selected() != index
-            {
-                menu.set_selected(index);
-            }
+        let screen_index = current.screen().index();
+        if let Some(menu) = self.profile_menu.upgrade()
+            && menu.selected() != screen_index
+        {
+            menu.set_selected(screen_index);
         }
+        self.orientation_action
+            .set_state(&current.orientation().to_variant());
         self.update_zoom_level();
         self.update_selection();
     }
@@ -415,56 +525,39 @@ impl Editor {
         let selected = self.selection.borrow();
         let project = self.project.borrow();
         let theme = &project.theme;
-        if let Some(layers) = self.layers.upgrade() {
-            let ordered = theme
-                .items
-                .iter()
-                .rev()
-                .map(|item| item.element())
-                .chain(theme.background.as_ref().map(|_| Element::Background));
-            let mut row = layers.first_child();
-            for element in ordered {
-                if let Some(widget) = row {
-                    if selected.contains(&element) {
-                        widget.add_css_class("selected-layer");
-                    } else {
-                        widget.remove_css_class("selected-layer");
-                    }
-                    if selected.len() > 1 && selected.last() == Some(&element) {
-                        widget.add_css_class("reference-layer");
-                    } else {
-                        widget.remove_css_class("reference-layer");
-                    }
-                    row = widget.next_sibling();
-                }
-            }
-        }
+        let editing = self.preview.get().is_none();
+        self.undo_action.set_enabled(editing && project.can_undo());
+        self.layers.update_selection(theme, &selected);
         let multiple = selected.len() > 1;
         let single_group = multiple && theme.is_single_group(&selected);
-        self.group_action.set_enabled(multiple && !single_group);
+        self.align_action.set_enabled(editing && multiple);
+        self.size_action.set_enabled(editing && multiple);
+        self.distribute_action
+            .set_enabled(editing && selected.len() >= 3);
+        self.group_action
+            .set_enabled(editing && multiple && !single_group);
         self.ungroup_action.set_enabled(
-            selected
-                .iter()
-                .any(|&element| theme.group_of(element).is_some()),
+            editing
+                && selected
+                    .iter()
+                    .any(|&element| theme.group_of(element).is_some()),
         );
-        if let Some(controls) = self.object_controls.upgrade() {
-            controls.set_sensitive(multiple);
-        }
-        if let Some(menu) = self.distribute_menu.upgrade() {
-            menu.set_sensitive(selected.len() >= 3);
-        }
         if let Some(hint) = self.selection_hint.upgrade() {
             let reference = selected
                 .last()
                 .and_then(|element| theme.items.iter().find(|item| item.element() == *element));
             if multiple && let Some(reference) = reference {
                 let text = if single_group {
-                    tr!(GroupStatus, count = selected.len(), item = reference.name())
+                    tr!(
+                        GroupStatus,
+                        count = selected.len(),
+                        item = reference.layer_name()
+                    )
                 } else {
                     tr!(
                         SelectionStatus,
                         count = selected.len(),
-                        item = reference.name()
+                        item = reference.layer_name()
                     )
                 };
                 hint.set_label(&text);
@@ -475,7 +568,79 @@ impl Editor {
             }
         }
         self.update_geometry(theme, &selected);
+        self.blocks.update(theme, inspected_block(theme, &selected));
+        self.checks.update(theme);
         self.draw();
+    }
+
+    fn edit_block(self: &Rc<Self>, change: impl FnOnce(&mut Theme, Element) -> Result<(), String>) {
+        if self.blocks.syncing.get() || self.preview.get().is_some() {
+            return;
+        }
+        self.cancel_drag();
+        let result = {
+            let mut project = self.project.borrow_mut();
+            let Some(element) = inspected_block(&project.theme, &self.selection.borrow()) else {
+                return;
+            };
+            project.edit(|theme| change(theme, element))
+        };
+        match result {
+            Ok(()) => {
+                self.refresh();
+                self.save_soon();
+                self.message("", false);
+            }
+            Err(error) => {
+                self.update_selection();
+                self.message(&error, true);
+            }
+        }
+    }
+
+    fn select_issue(&self, index: usize) {
+        let Some(elements) = self
+            .checks
+            .issues
+            .borrow()
+            .get(index)
+            .map(|issue| issue.elements.clone())
+        else {
+            return;
+        };
+        if elements.is_empty() {
+            return;
+        }
+        self.cancel_drag();
+        let (screen, bounds) = {
+            let project = self.project.borrow();
+            (
+                project.theme.profile.size(),
+                project.theme.selection_bounds(&elements),
+            )
+        };
+        self.temporary_aspect_lock.set(true);
+        *self.selection.borrow_mut() = elements;
+        self.checks.button.popdown();
+        if let (Some(bounds), Some(area)) = (bounds, self.area.upgrade()) {
+            let viewport = self.viewport(&area);
+            let (width, height) = (f64::from(area.width()), f64::from(area.height()));
+            let (left, top) = (
+                viewport.x + f64::from(bounds.position.x) * viewport.scale,
+                viewport.y + f64::from(bounds.position.y) * viewport.scale,
+            );
+            let (span_x, span_y) = (
+                f64::from(bounds.size.width) * viewport.scale,
+                f64::from(bounds.size.height) * viewport.scale,
+            );
+            if span_x > width || span_y > height {
+                self.set_zoom(CanvasZoom::default());
+            } else if left < 0.0 || top < 0.0 || left + span_x > width || top + span_y > height {
+                self.set_zoom(self.zoom.get().centered(screen, bounds.center()));
+            }
+            area.grab_focus();
+        }
+        self.update_selection();
     }
 
     fn update_geometry(&self, theme: &Theme, selected: &[Element]) {
@@ -625,6 +790,31 @@ impl Editor {
         );
     }
 
+    fn move_layer(self: &Rc<Self>, source: Layer, destination: LayerDrop) -> bool {
+        self.cancel_drag();
+        let selection = self.project.borrow_mut().edit(|theme| {
+            if !theme.move_layer(source, destination) {
+                return Err(());
+            }
+            let reference = theme.layer_reference(source).ok_or(())?;
+            Ok((theme.selection_unit(reference), theme.group_of(reference)))
+        });
+        let Ok((selection, group)) = selection else {
+            return false;
+        };
+        if matches!(source, Layer::Item(_))
+            && let Some(group) = group
+        {
+            self.layers.set_collapsed(group, false);
+        }
+        self.temporary_aspect_lock.set(true);
+        *self.selection.borrow_mut() = selection;
+        self.refresh();
+        self.save_soon();
+        self.message("", false);
+        true
+    }
+
     fn duplicate_selection(self: &Rc<Self>) {
         let result = self
             .project
@@ -638,6 +828,28 @@ impl Editor {
                 self.message(tr!(SelectionDuplicated), false);
             }
             Err(error) => self.message(error, true),
+        }
+    }
+
+    fn insert_tile(self: &Rc<Self>, tile: Tile, point: Point, inside: bool) -> bool {
+        if self.preview.get().is_some() {
+            return false;
+        }
+        match self.place_tile(tile, point, inside) {
+            Ok(selection) => {
+                self.select(selection);
+                self.refresh();
+                if let Some(area) = self.area.upgrade() {
+                    area.grab_focus();
+                }
+                self.save_soon();
+                self.message("", false);
+                true
+            }
+            Err(error) => {
+                self.message(&error, true);
+                false
+            }
         }
     }
 
@@ -670,7 +882,563 @@ impl Editor {
     }
 }
 
-pub fn build(app: &gtk::Application, preferences: Preferences) {
+fn inspected_block(theme: &Theme, selected: &[Element]) -> Option<Element> {
+    match selected {
+        [block @ Element::Item(_)] => Some(*block),
+        [.., block] if theme.is_single_group(selected) => Some(*block),
+        _ => None,
+    }
+}
+
+struct ThemeChecks {
+    button: gtk::MenuButton,
+    list: gtk::ListBox,
+    issues: RefCell<Vec<export::Issue>>,
+    affected: RefCell<HashSet<Element>>,
+}
+
+impl ThemeChecks {
+    fn new() -> Self {
+        let button = gtk::MenuButton::new();
+        button.add_css_class("theme-checks");
+        button.set_tooltip_text(Some(tr!(ThemeChecks)));
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .build();
+        list.add_css_class("theme-check-list");
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .max_content_height(270)
+            .propagate_natural_height(true)
+            .child(&list)
+            .build();
+        let contents = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        contents.set_width_request(320);
+        contents.append(&section_heading(Icon::Info, tr!(ThemeChecks)));
+        contents.append(&scroll);
+        let popover = gtk::Popover::builder().child(&contents).build();
+        button.set_popover(Some(&popover));
+        Self {
+            button,
+            list,
+            issues: RefCell::default(),
+            affected: RefCell::default(),
+        }
+    }
+
+    fn update(&self, theme: &Theme) {
+        let issues: Vec<_> = export::issues(theme).collect();
+        if self.button.child().is_some() && *self.issues.borrow() == issues {
+            return;
+        }
+
+        let (glyph, caption) = match issues.len() {
+            0 => (Icon::Check, tr!(ChecksReady).to_owned()),
+            _ if theme.is_empty() => (Icon::Warning, tr!(ChecksEmpty).to_owned()),
+            1 => (Icon::Warning, tr!(ChecksOne).to_owned()),
+            count => (Icon::Warning, tr!(ChecksCount, count = count)),
+        };
+        let content = graphic_label(glyph, &caption, true);
+        if !issues.is_empty() {
+            content.add_css_class("status-error");
+        }
+        self.button.set_child(Some(&content));
+
+        while let Some(row) = self.list.row_at_index(0) {
+            self.list.remove(&row);
+        }
+        if issues.is_empty() {
+            self.add_message(tr!(ChecksReadyDetail), false);
+        }
+        for issue in &issues {
+            self.add_message(&issue.message, !issue.elements.is_empty());
+        }
+        self.affected.replace(
+            issues
+                .iter()
+                .flat_map(|issue| issue.elements.iter().copied())
+                .collect(),
+        );
+        self.issues.replace(issues);
+    }
+
+    fn add_message(&self, message: &str, selectable: bool) {
+        let text = wrapping_label(message, "check-message");
+        text.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        text.set_max_width_chars(40);
+        let row = gtk::ListBoxRow::builder()
+            .activatable(selectable)
+            .focusable(selectable)
+            .selectable(false)
+            .child(&text)
+            .build();
+        if selectable {
+            row.add_css_class("check-action");
+        }
+        self.list.append(&row);
+    }
+}
+
+struct BlockControls {
+    panel: gtk::Box,
+    hint: gtk::Label,
+    name: gtk::Label,
+    text_row: gtk::Box,
+    entry: gtk::Entry,
+    apply: gtk::Button,
+    style_row: gtk::Box,
+    styles: gtk::DropDown,
+    font_row: gtk::Box,
+    fonts: gtk::DropDown,
+    font_paths: RefCell<Vec<String>>,
+    font_size_row: gtk::Box,
+    font_size_auto: gtk::ToggleButton,
+    font_size: gtk::SpinButton,
+    anchor_row: gtk::Box,
+    horizontal_anchor: gtk::DropDown,
+    vertical_anchor: gtk::DropDown,
+    color_row: gtk::Box,
+    color: gtk::ColorButton,
+    show_background: gtk::CheckButton,
+    show_metric_label: gtk::CheckButton,
+    metric: Cell<Option<Metric>>,
+    syncing: Cell<bool>,
+}
+
+impl BlockControls {
+    fn new() -> Self {
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        panel.append(&section_heading(Icon::Settings, tr!(BlockSettings)));
+        let hint = wrapping_label(tr!(BlockSettingsHint), "secondary");
+        panel.append(&hint);
+        let name = label("", "section-title");
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        panel.append(&name);
+
+        let text_row = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        let entry = gtk::Entry::builder()
+            .width_chars(7)
+            .max_width_chars(12)
+            .max_length(80)
+            .hexpand(true)
+            .build();
+        entry.add_css_class("block-text-entry");
+        let text_label = label(tr!(BlockText), "secondary");
+        text_label.set_mnemonic_widget(Some(&entry));
+        text_row.append(&text_label);
+        let text_editor = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        text_editor.append(&entry);
+        let apply = gtk::Button::with_label(tr!(ApplyLabelText));
+        apply.add_css_class("project-control");
+        apply.set_focus_on_click(false);
+        text_editor.append(&apply);
+        text_row.append(&text_editor);
+        panel.append(&text_row);
+
+        let styles = gtk::DropDown::from_strings(&[]);
+        let style_row = Self::field_row(tr!(BlockStyle), &styles);
+        panel.append(&style_row);
+
+        let font_labels: Vec<&str> = theme::FONTS.iter().map(|font| font.label).collect();
+        let font_paths: Vec<String> = theme::FONTS
+            .iter()
+            .map(|font| font.path.to_owned())
+            .collect();
+        let fonts = gtk::DropDown::from_strings(&font_labels);
+        fonts.set_enable_search(true);
+        fonts.set_hexpand(true);
+        fonts.set_factory(Some(&font_item_factory(true)));
+        fonts.set_list_factory(Some(&font_item_factory(false)));
+        let font_row = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        let font_label = label(tr!(BlockFont), "secondary");
+        font_label.set_mnemonic_widget(Some(&fonts));
+        font_row.append(&font_label);
+        font_row.append(&fonts);
+        panel.append(&font_row);
+
+        let font_size_auto = gtk::ToggleButton::with_label(tr!(FontSizeAuto));
+        font_size_auto.add_css_class("project-control");
+        font_size_auto.set_tooltip_text(Some(tr!(FontSizeAutoHelp)));
+        font_size_auto.set_focus_on_click(false);
+        let font_size = gtk::SpinButton::with_range(1.0, 128.0, 1.0);
+        font_size.set_width_chars(3);
+        let size_controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        size_controls.append(&font_size_auto);
+        size_controls.append(&font_size);
+        let font_size_row = Self::field_row(tr!(BlockFontSize), &size_controls);
+        panel.append(&font_size_row);
+
+        let horizontal_anchor = gtk::DropDown::from_strings(&TextAlign::ALL.map(TextAlign::label));
+        horizontal_anchor.set_hexpand(true);
+        let vertical_anchor =
+            gtk::DropDown::from_strings(&VerticalAlign::ALL.map(VerticalAlign::label));
+        vertical_anchor.set_hexpand(true);
+        let anchor_grid = gtk::Grid::builder()
+            .column_spacing(6)
+            .column_homogeneous(true)
+            .build();
+        let h_cell = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let h_label = label(tr!(AnchorHorizontal), "geometry-key");
+        h_label.set_mnemonic_widget(Some(&horizontal_anchor));
+        h_cell.append(&h_label);
+        h_cell.append(&horizontal_anchor);
+        let v_cell = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let v_label = label(tr!(AnchorVertical), "geometry-key");
+        v_label.set_mnemonic_widget(Some(&vertical_anchor));
+        v_cell.append(&v_label);
+        v_cell.append(&vertical_anchor);
+        anchor_grid.attach(&h_cell, 0, 0, 1, 1);
+        anchor_grid.attach(&v_cell, 1, 0, 1, 1);
+        let anchor_row = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        let anchor_label = label(tr!(BlockAnchor), "secondary");
+        anchor_row.append(&anchor_label);
+        anchor_row.append(&anchor_grid);
+        panel.append(&anchor_row);
+
+        let color = gtk::ColorButton::builder()
+            .title(tr!(BlockColor))
+            .use_alpha(false)
+            .build();
+        let color_row = Self::field_row(tr!(BlockColor), &color);
+        panel.append(&color_row);
+        let show_background = gtk::CheckButton::with_label(tr!(ShowBlockBackground));
+        let show_metric_label = gtk::CheckButton::with_label(tr!(ShowMetricLabel));
+        panel.append(&show_background);
+        panel.append(&show_metric_label);
+
+        Self {
+            panel,
+            hint,
+            name,
+            text_row,
+            entry,
+            apply,
+            style_row,
+            styles,
+            font_row,
+            fonts,
+            font_paths: RefCell::new(font_paths),
+            font_size_row,
+            font_size_auto,
+            font_size,
+            anchor_row,
+            horizontal_anchor,
+            vertical_anchor,
+            color_row,
+            color,
+            show_background,
+            show_metric_label,
+            metric: Cell::new(None),
+            syncing: Cell::new(false),
+        }
+    }
+
+    fn field_row(caption: &str, input: &impl IsA<gtk::Widget>) -> gtk::Box {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let caption = label(caption, "secondary");
+        caption.set_hexpand(true);
+        caption.set_mnemonic_widget(Some(input));
+        row.append(&caption);
+        row.append(input);
+        row
+    }
+
+    fn connect(&self, editor: &Rc<Editor>) {
+        let edit = Rc::downgrade(editor);
+        self.entry.connect_activate(move |entry| {
+            if let Some(editor) = edit.upgrade() {
+                editor.edit_block(|theme, element| theme.set_label_text(element, &entry.text()));
+            }
+        });
+        let focus = gtk::EventControllerFocus::new();
+        let edit = Rc::downgrade(editor);
+        let entry = self.entry.downgrade();
+        focus.connect_leave(move |_| {
+            let (Some(editor), Some(entry)) = (edit.upgrade(), entry.upgrade()) else {
+                return;
+            };
+            if editor.blocks.syncing.get() || editor.preview.get().is_some() || !entry.is_mapped() {
+                return;
+            }
+            let text = entry.text();
+            let changed = {
+                let project = editor.project.borrow();
+                let selected = editor.selection.borrow();
+                inspected_block(&project.theme, &selected)
+                    .and_then(|element| project.theme.item(element))
+                    .is_some_and(|item| match &item.content {
+                        Content::Label(current) => current.as_str() != text.as_str(),
+                        Content::Metric(..) => false,
+                    })
+            };
+            if changed {
+                editor.edit_block(|theme, element| theme.set_label_text(element, &text));
+            }
+        });
+        self.entry.add_controller(focus);
+        let keys = gtk::EventControllerKey::new();
+        let edit = Rc::downgrade(editor);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(editor) = edit.upgrade()
+            {
+                editor.update_selection();
+                editor.message("", false);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.entry.add_controller(keys);
+        let entry = self.entry.downgrade();
+        self.apply.connect_clicked(move |_| {
+            if let Some(entry) = entry.upgrade() {
+                entry.emit_activate();
+            }
+        });
+        let edit = Rc::downgrade(editor);
+        self.styles.connect_selected_notify(move |picker| {
+            if let Some(editor) = edit.upgrade()
+                && let Some(metric) = editor.blocks.metric.get()
+                && let Some(style) = compatible_styles(metric).nth(picker.selected() as usize)
+            {
+                editor.edit_block(|theme, element| theme.apply_presentation(element, style));
+            }
+        });
+        let edit = Rc::downgrade(editor);
+        self.fonts.connect_selected_notify(move |picker| {
+            if let Some(editor) = edit.upgrade()
+                && let Some(path) = editor
+                    .blocks
+                    .font_paths
+                    .borrow()
+                    .get(picker.selected() as usize)
+                    .cloned()
+            {
+                editor.edit_block(|theme, element| theme.set_font(element, Some(&path)));
+            }
+        });
+        let edit = Rc::downgrade(editor);
+        let size_spin = self.font_size.downgrade();
+        self.font_size_auto.connect_toggled(move |button| {
+            let Some(editor) = edit.upgrade() else {
+                return;
+            };
+            if editor.blocks.syncing.get() {
+                return;
+            }
+            if button.is_active() {
+                editor.edit_block(|theme, element| theme.set_font_size(element, None));
+            } else if let Some(spin) = size_spin.upgrade() {
+                let size = spin.value_as_int().clamp(1, 128);
+                editor.edit_block(|theme, element| theme.set_font_size(element, Some(size)));
+            }
+        });
+        let edit = Rc::downgrade(editor);
+        let auto_toggle = self.font_size_auto.downgrade();
+        self.font_size.connect_value_changed(move |spin| {
+            let (Some(editor), Some(auto)) = (edit.upgrade(), auto_toggle.upgrade()) else {
+                return;
+            };
+            if editor.blocks.syncing.get() || auto.is_active() {
+                return;
+            }
+            let size = spin.value_as_int().clamp(1, 128);
+            editor.edit_block(|theme, element| theme.set_font_size(element, Some(size)));
+        });
+        let edit = Rc::downgrade(editor);
+        self.horizontal_anchor.connect_selected_notify(move |picker| {
+            if let Some(editor) = edit.upgrade()
+                && let Some(&align) = TextAlign::ALL.get(picker.selected() as usize)
+            {
+                editor.edit_block(|theme, element| theme.set_alignment(element, align));
+            }
+        });
+        let edit = Rc::downgrade(editor);
+        self.vertical_anchor.connect_selected_notify(move |picker| {
+            if let Some(editor) = edit.upgrade()
+                && let Some(&align) = VerticalAlign::ALL.get(picker.selected() as usize)
+            {
+                editor.edit_block(|theme, element| theme.set_vertical_alignment(element, align));
+            }
+        });
+        let edit = Rc::downgrade(editor);
+        self.color.connect_color_set(move |button| {
+            if let Some(editor) = edit.upgrade() {
+                let rgba = button.rgba();
+                let color = [rgba.red(), rgba.green(), rgba.blue()]
+                    .map(|channel| (channel * 255.0).round() as u8);
+                editor.edit_block(|theme, element| theme.apply_color(element, color));
+            }
+        });
+        let edit = Rc::downgrade(editor);
+        self.show_background.connect_toggled(move |button| {
+            if let Some(editor) = edit.upgrade() {
+                editor.edit_block(|theme, element| {
+                    let item = theme.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+                    item.show_background = button.is_active();
+                    Ok(())
+                });
+            }
+        });
+        let edit = Rc::downgrade(editor);
+        self.show_metric_label.connect_toggled(move |button| {
+            if let Some(editor) = edit.upgrade() {
+                editor.edit_block(|theme, element| {
+                    let item = theme.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+                    item.show_metric_label = button.is_active();
+                    Ok(())
+                });
+            }
+        });
+    }
+
+    fn update(&self, theme: &Theme, element: Option<Element>) {
+        self.syncing.set(true);
+        let item = element.and_then(|element| theme.item(element));
+        self.hint.set_visible(item.is_none());
+        self.font_row.set_visible(item.is_some_and(Item::has_font));
+        self.font_size_row
+            .set_visible(item.is_some_and(Item::has_font_size));
+        self.anchor_row.set_visible(item.is_some());
+        self.color_row.set_visible(item.is_some());
+        self.show_background
+            .set_visible(item.is_some_and(|item| item.has_block_background()));
+        self.show_metric_label
+            .set_visible(item.is_some_and(|item| item.has_metric_label()));
+        let content = item.map(|item| &item.content);
+        self.text_row
+            .set_visible(matches!(content, Some(Content::Label(_))));
+        let metric = if let Some(Content::Metric(metric, _)) = content {
+            Some(*metric)
+        } else {
+            None
+        };
+        self.style_row.set_visible(metric.is_some());
+        self.name.set_visible(metric.is_some());
+        let previous = self.metric.replace(metric);
+        match content {
+            Some(Content::Label(text)) => {
+                if self.entry.text() != text.as_str() {
+                    self.entry.set_text(text);
+                }
+            }
+            Some(Content::Metric(metric, style)) => {
+                self.name.set_label(metric.label());
+                if previous != Some(*metric) {
+                    let options: Vec<_> = compatible_styles(*metric)
+                        .map(Presentation::label)
+                        .collect();
+                    self.styles.set_model(Some(&gtk::StringList::new(&options)));
+                }
+                let index = compatible_styles(*metric).position(|option| option == *style);
+                self.styles
+                    .set_selected(index.map_or(gtk::INVALID_LIST_POSITION, |index| index as u32));
+            }
+            None => {}
+        }
+        if let Some(item) = item {
+            let current_font = item.font().unwrap_or(theme::DEFAULT_FONT);
+            let mut desired_paths: Vec<String> = theme::FONTS
+                .iter()
+                .map(|font| font.path.to_owned())
+                .collect();
+            let selected_font = desired_paths
+                .iter()
+                .position(|path| path == current_font)
+                .unwrap_or_else(|| {
+                    desired_paths.push(current_font.to_owned());
+                    desired_paths.len() - 1
+                });
+            if *self.font_paths.borrow() != desired_paths {
+                let mut labels: Vec<&str> = theme::FONTS.iter().map(|font| font.label).collect();
+                if desired_paths.len() > theme::FONTS.len() {
+                    labels.push(current_font);
+                }
+                self.fonts.set_model(Some(&gtk::StringList::new(&labels)));
+                *self.font_paths.borrow_mut() = desired_paths;
+            }
+            self.fonts.set_selected(selected_font as u32);
+
+            let explicit = item.explicit_font_size();
+            self.font_size_auto.set_active(explicit.is_none());
+            self.font_size.set_sensitive(explicit.is_some());
+            let displayed_size = explicit.unwrap_or_else(|| current_auto_size(item));
+            self.font_size.set_value(f64::from(displayed_size.clamp(1, 128)));
+
+            if let Some(index) = TextAlign::ALL
+                .iter()
+                .position(|&align| align == item.alignment())
+            {
+                self.horizontal_anchor.set_selected(index as u32);
+            }
+            if let Some(index) = VerticalAlign::ALL
+                .iter()
+                .position(|&align| align == item.vertical_alignment())
+            {
+                self.vertical_anchor.set_selected(index as u32);
+            }
+
+            self.show_background.set_active(item.show_background);
+            self.show_metric_label.set_active(item.show_metric_label);
+            let [red, green, blue] = item.color.map(|channel| f32::from(channel) / 255.0);
+            self.color.set_rgba(&gdk::RGBA::new(red, green, blue, 1.0));
+        }
+        self.syncing.set(false);
+    }
+}
+
+fn font_item_factory(ellipsize: bool) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let widget = gtk::Label::builder().xalign(0.0).build();
+        if ellipsize {
+            widget.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            widget.set_max_width_chars(18);
+        }
+        item.set_child(Some(&widget));
+    });
+    factory.connect_bind(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        if let Some(label) = item.child().and_downcast::<gtk::Label>()
+            && let Some(string) = item.item().and_downcast::<gtk::StringObject>()
+        {
+            label.set_label(&string.string());
+        }
+    });
+    factory
+}
+
+fn current_auto_size(item: &Item) -> i32 {
+    match &item.content {
+        Content::Label(text) => item_font_size(item, text, item.rect, 28),
+        Content::Metric(metric, Presentation::Value) => item_font_size(
+            item,
+            metric.fitting_text(),
+            item.metric_value_rect(Presentation::Value),
+            30,
+        ),
+        Content::Metric(metric, Presentation::Radial) => item_font_size(
+            item,
+            metric.fitting_text(),
+            radial_text_rect(item.metric_value_rect(Presentation::Radial)),
+            23,
+        ),
+        Content::Metric(..) => 16,
+    }
+}
+
+fn compatible_styles(metric: Metric) -> impl Iterator<Item = Presentation> {
+    Presentation::ALL
+        .into_iter()
+        .filter(move |&style| metric.supports(style))
+}
+
+pub fn build(app: &gtk::Application, preferences: Preferences, initial_path: Option<&Path>) {
     let style = gtk::CssProvider::new();
     preferences.palette.apply(&style);
     gtk::style_context_add_provider_for_display(
@@ -694,7 +1462,7 @@ pub fn build(app: &gtk::Application, preferences: Preferences) {
     titles.append(&title);
     titles.append(&save_status);
     let brand = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let mark = icon("video-display-symbolic", 20);
+    let mark = icon(Icon::Display, 20);
     mark.add_css_class("brand-icon");
     brand.append(&mark);
     brand.append(&titles);
@@ -714,13 +1482,8 @@ pub fn build(app: &gtk::Application, preferences: Preferences) {
     let empty = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let profile = label("", "profile");
     let profiles = screen_menu();
-    let orientations = orientation_menu();
     let zoom_level = label("", "secondary");
-    zoom_level.set_width_chars(6);
-    zoom_level.set_xalign(1.0);
-    zoom_level.set_tooltip_text(Some(tr!(ZoomTooltip)));
     let undo = gio::SimpleAction::new("undo", None);
-    let layers = gtk::Box::new(gtk::Orientation::Vertical, 5);
     let status = label("", "status");
     status.set_selectable(true);
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -738,20 +1501,16 @@ pub fn build(app: &gtk::Application, preferences: Preferences) {
     });
     let aspect_lock = aspect_lock_button();
 
-    let object_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let distribute_menu = graphic_menu("view-dual-symbolic", tr!(Distribute));
-    distribute_menu.set_tooltip_text(Some(tr!(DistributeHelp)));
     let selection_hint = label("", "secondary");
     selection_hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    selection_hint.set_max_width_chars(40);
-    selection_hint.set_hexpand(true);
-    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    toolbar.add_css_class("object-toolbar");
-    let undo_button = graphic_button("edit-undo-symbolic", tr!(Undo), false);
+    selection_hint.set_max_width_chars(26);
+    let undo_button = graphic_button(Icon::Undo, tr!(Undo), false);
     undo_button.set_tooltip_text(Some(tr!(UndoHelp)));
     undo_button.set_action_name(Some("win.undo"));
-    toolbar.append(&undo_button);
-    toolbar.append(&object_controls);
+
+    let preview_button = gtk::ToggleButton::new();
+    preview_button.add_css_class("project-control");
+    set_preview_button(&preview_button, false, false);
 
     let editor = Rc::new(Editor {
         project: RefCell::new(Project::new(preferences.profile)),
@@ -759,16 +1518,25 @@ pub fn build(app: &gtk::Application, preferences: Preferences) {
         drag: RefCell::new(None),
         save_timer: RefCell::new(None),
         undo_action: undo.clone(),
+        align_action: gio::SimpleAction::new("align-selection", Some(glib::VariantTy::UINT32)),
+        size_action: gio::SimpleAction::new("size-selection", Some(glib::VariantTy::UINT32)),
+        distribute_action: gio::SimpleAction::new(
+            "distribute-selection",
+            Some(glib::VariantTy::UINT32),
+        ),
         group_action: gio::SimpleAction::new("group-selection", None),
         ungroup_action: gio::SimpleAction::new("ungroup-selection", None),
         selection: RefCell::new(Vec::new()),
-        object_controls: object_controls.downgrade(),
-        distribute_menu: distribute_menu.downgrade(),
         selection_hint: selection_hint.downgrade(),
         geometry: geometry.each_ref().map(|label| label.downgrade()),
         aspect_lock: aspect_lock.downgrade(),
         temporary_aspect_lock: Cell::new(true),
         syncing_geometry: Cell::new(false),
+        blocks: BlockControls::new(),
+        checks: ThemeChecks::new(),
+        preview: Cell::new(None),
+        preview_button: preview_button.downgrade(),
+        show_outlines: Cell::new(false),
         guides: Cell::new(Guides::default()),
         zoom: Cell::new(CanvasZoom::default()),
         zoom_level: zoom_level.downgrade(),
@@ -778,10 +1546,21 @@ pub fn build(app: &gtk::Application, preferences: Preferences) {
         empty: empty.downgrade(),
         profile: profile.downgrade(),
         profile_menu: profiles.downgrade(),
-        orientation_menu: orientations.downgrade(),
+        orientation_action: gio::SimpleAction::new_stateful(
+            "screen-orientation",
+            Some(glib::VariantTy::STRING),
+            &preferences.profile.orientation().to_variant(),
+        ),
         save_status: save_status.downgrade(),
-        layers: layers.downgrade(),
+        layers: LayerTree::new(),
         status: status.downgrade(),
+    });
+    editor.blocks.connect(&editor);
+    let edit = Rc::downgrade(&editor);
+    editor.checks.list.connect_row_activated(move |_, row| {
+        if let Some(editor) = edit.upgrade() {
+            editor.select_issue(row.index() as usize);
+        }
     });
     let edit = editor.clone();
     profiles.connect_selected_notify(move |menu| {
@@ -790,30 +1569,32 @@ pub fn build(app: &gtk::Application, preferences: Preferences) {
             edit.change_profile(Profile::new(screen, current.is_landscape()));
         }
     });
-    let edit = editor.clone();
-    orientations.connect_selected_notify(move |menu| {
-        if menu.selected() < 2 {
-            let current = edit.project.borrow().theme.profile;
-            edit.change_profile(Profile::new(current.screen(), menu.selected() == 1));
-        }
-    });
+    let edit = Rc::downgrade(&editor);
+    editor
+        .orientation_action
+        .connect_change_state(move |_, value| {
+            let landscape = match value.and_then(glib::Variant::str) {
+                Some("portrait") => false,
+                Some("landscape") => true,
+                _ => return,
+            };
+            if let Some(editor) = edit.upgrade() {
+                let screen = editor.project.borrow().theme.profile.screen();
+                editor.change_profile(Profile::new(screen, landscape));
+            }
+        });
+    window.add_action(&editor.orientation_action);
 
-    connect_project_actions(app, &window, &header, &editor, &undo);
-    let export = graphic_button("document-save-symbolic", tr!(Export), true);
-    export.add_css_class("export-target");
-    export.set_tooltip_text(Some(tr!(ExportHelp)));
-    connect_file_button(&export, &window, &editor, FileCommand::Export);
-    let edit = editor.clone();
-    add_file_drop(&export, &status, move |path, _, _| edit.export_to(&path));
-    header.pack_end(&export);
-    let open = graphic_button("folder-open-symbolic", tr!(Open), true);
-    open.set_tooltip_text(Some(tr!(OpenHelp)));
-    connect_file_button(&open, &window, &editor, FileCommand::Open);
-    header.pack_end(&open);
-    header.pack_end(&color_menu(&style, &editor));
-    header.pack_end(&orientations);
-    header.pack_end(&profiles);
-    let preferences_button = graphic_button("preferences-system-symbolic", tr!(Settings), false);
+    let summary = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    summary.append(&profile);
+    summary.append(&selection_hint);
+    summary.append(&editor.checks.button);
+    header.pack_end(&summary);
+
+    let files = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    connect_project_actions(app, &window, &files, &editor, &undo);
+    append_open_export(&files, &window, &editor, &status);
+    let preferences_button = ribbon_button(Icon::Settings, tr!(Settings));
     let edit = editor.clone();
     let owner = window.downgrade();
     let css = style.clone();
@@ -822,39 +1603,318 @@ pub fn build(app: &gtk::Application, preferences: Preferences) {
             show_settings(&window, &edit, &css);
         }
     });
-    header.pack_start(&preferences_button);
+    let preferences_controls = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    preferences_controls.add_css_class("ribbon-menus");
+    preferences_controls.append(&color_menu(&style, &editor));
+    preferences_controls.append(&preferences_button);
 
     let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     body.set_vexpand(true);
-    add_object_controls(&editor, &object_controls, &distribute_menu);
-    add_group_controls(&editor, &window, &object_controls);
-    let workspace = build_workspace(&editor, &window, &area, &empty, &toolbar, &status);
-    let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    footer.append(&profile);
-    selection_hint.set_xalign(1.0);
-    footer.append(&selection_hint);
-    footer.append(&zoom_level);
-    let fit = graphic_button("zoom-fit-best-symbolic", tr!(Fit), true);
+    connect_object_actions(&editor, &window);
+
+    let scenario = gtk::DropDown::from_strings(&Scenario::ALL.map(Scenario::label));
+    scenario.set_selected(1);
+    scenario.set_visible(false);
+    scenario.set_tooltip_text(Some(tr!(PreviewScenario)));
+    let update_monitor = about::UpdateMonitor::new();
+    let (about_button, update_banner) = about::build_controls(&window, &update_monitor);
+    let quick = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    quick.append(&undo_button);
+    quick.append(&scenario);
+    quick.append(&preview_button);
+    quick.append(&about_button);
+    let ribbon = ribbon::Ribbon::new(&quick);
+    ribbon.add_page(
+        "file",
+        tr!(RibbonFile),
+        &[
+            ribbon::group(tr!(RibbonProject), &files),
+            ribbon::group(tr!(Settings), &preferences_controls),
+        ],
+    );
+    let home_files = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    append_open_export(&home_files, &window, &editor, &status);
+    let home_insert = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let blocks = ribbon_button(Icon::Blocks, tr!(RibbonBlocks));
+    blocks.connect_clicked({
+        let stack = ribbon.stack.downgrade();
+        move |_| {
+            if let Some(stack) = stack.upgrade() {
+                stack.set_visible_child_name(ribbon::ESSENTIALS);
+            }
+        }
+    });
+    home_insert.append(&blocks);
+    let shortcuts = gtk::Grid::builder()
+        .column_spacing(4)
+        .row_spacing(4)
+        .valign(gtk::Align::Center)
+        .build();
+    shortcuts.attach(&ribbon::metric_tile(&editor, Metric::Cpu, true), 0, 0, 1, 1);
+    shortcuts.attach(&ribbon::metric_tile(&editor, Metric::Ram, true), 0, 1, 1, 1);
+    shortcuts.attach(&ribbon::label_tile(&editor, true), 1, 0, 1, 1);
+    shortcuts.attach(&ribbon::background_tile(&window, &editor, true), 1, 1, 1, 1);
+    home_insert.append(&shortcuts);
+
+    let home_preview = ribbon_preview_button(&preview_button);
+    let view_preview = ribbon_preview_button(&preview_button);
+    let home_view = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    home_view.append(&home_preview);
+    let home_zoom = label("", "secondary");
+    zoom_level
+        .bind_property("label", &home_zoom, "label")
+        .sync_create()
+        .build();
+    home_view.append(&zoom_controls(&editor, &home_zoom));
+    let home_arrange = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    home_arrange.add_css_class("arrange-shortcuts");
+    for (index, commands) in arrange_controls(&editor, [3, 2, 1, 1]).iter().enumerate() {
+        if index > 0 {
+            home_arrange.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        }
+        home_arrange.append(commands);
+    }
+    ribbon.add_page(
+        "home",
+        tr!(RibbonHome),
+        &[
+            ribbon::group(tr!(RibbonProject), &home_files),
+            ribbon::group(tr!(RibbonInsert), &home_insert),
+            ribbon::group(tr!(RibbonLayout), &home_arrange),
+            ribbon::group(tr!(RibbonView), &home_view),
+        ],
+    );
+    let screen = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    screen.set_valign(gtk::Align::Center);
+    screen.append(&profiles);
+    for (name, landscape) in [(tr!(Portrait), false), (tr!(Landscape), true)] {
+        let orientation = if landscape { "landscape" } else { "portrait" };
+        let button = gtk::ToggleButton::new();
+        button.add_css_class("project-control");
+        button.add_css_class("screen-orientation");
+        button.set_child(Some(&ribbon::orientation_icon(landscape)));
+        button.set_tooltip_text(Some(name));
+        button.set_action_target_value(Some(&orientation.to_variant()));
+        button.set_action_name(Some("win.screen-orientation"));
+        screen.append(&button);
+    }
+    let outlines_button = gtk::ToggleButton::new();
+    outlines_button.add_css_class("project-control");
+    outlines_button.add_css_class("ribbon-command");
+    outlines_button.set_focus_on_click(false);
+    outlines_button.set_child(Some(&ribbon::outlines_face(tr!(ObjectOutlines))));
+    outlines_button.set_tooltip_text(Some(tr!(ShowObjectOutlines)));
+    let edit = editor.clone();
+    outlines_button.connect_toggled(move |button| {
+        let active = button.is_active();
+        edit.show_outlines.set(active);
+        button.set_tooltip_text(Some(if active {
+            tr!(HideObjectOutlines)
+        } else {
+            tr!(ShowObjectOutlines)
+        }));
+        edit.draw();
+    });
+    ribbon.add_page(
+        "view",
+        tr!(RibbonView),
+        &[
+            ribbon::group(tr!(RibbonScreen), &screen),
+            ribbon::group(tr!(RibbonZoom), &zoom_controls(&editor, &zoom_level)),
+            ribbon::group(tr!(Canvas), &outlines_button),
+            ribbon::group(tr!(SimulatedPreview), &view_preview),
+        ],
+    );
+    let [alignment, sizes, distribution, grouping] = arrange_controls(&editor, [3, 3, 2, 2]);
+    ribbon.add_page(
+        "arrange",
+        tr!(RibbonArrange),
+        &[
+            ribbon::group(tr!(Align), &alignment),
+            ribbon::group(tr!(SameSize), &sizes),
+            ribbon::group(tr!(Distribute), &distribution),
+            ribbon::group(tr!(Group), &grouping),
+        ],
+    );
+    let insertion_pages = ribbon.add_insertion_pages(&window, &editor);
+    ribbon.stack.set_visible_child_name(ribbon::ESSENTIALS);
+    let (workspace, tile_drop, file_drop) =
+        build_workspace(&editor, &window, &area, &empty, &status);
+    let inspector = build_inspector(&editor, &geometry, &aspect_lock);
+    body.append(&workspace);
+    body.append(&inspector);
+    layout.append(&ribbon.widget);
+    layout.append(&update_banner);
+    status.add_css_class("editor-status");
+    status.set_visible(false);
+    layout.append(&status);
+    layout.append(&body);
+
+    let edit = editor.clone();
+    scenario.connect_selected_notify(move |picker| {
+        if edit.preview.get().is_some()
+            && let Some(&scenario) = Scenario::ALL.get(picker.selected() as usize)
+        {
+            edit.preview.set(Some(scenario));
+            edit.draw();
+        }
+    });
+    let edit = editor.clone();
+    preview_button.connect_toggled(move |button| {
+        edit.cancel_drag();
+        let active = button.is_active();
+        edit.preview.set(active.then(|| {
+            Scenario::ALL
+                .get(scenario.selected() as usize)
+                .copied()
+                .unwrap_or(Scenario::Load)
+        }));
+        set_preview_button(button, active, false);
+        for button in [&home_preview, &view_preview] {
+            set_preview_button(button, active, true);
+        }
+        for page in &insertion_pages {
+            page.set_sensitive(!active);
+        }
+        shortcuts.set_sensitive(!active);
+        outlines_button.set_sensitive(!active);
+        inspector.set_visible(!active);
+        edit.checks.button.set_visible(!active);
+        selection_hint.set_visible(!active);
+        profiles.set_sensitive(!active);
+        edit.orientation_action.set_enabled(!active);
+        let drop_actions = if active {
+            gdk::DragAction::empty()
+        } else {
+            gdk::DragAction::COPY
+        };
+        tile_drop.set_actions(drop_actions);
+        file_drop.set_actions(drop_actions);
+        scenario.set_visible(active);
+        empty.set_visible(!active && edit.project.borrow().theme.is_empty());
+        edit.update_selection();
+    });
+    editor.refresh();
+    if let Some(path) = initial_path {
+        match editor.open_path(path) {
+            Ok(message) => editor.message(&message, false),
+            Err(error) => editor.message(&error, true),
+        }
+    }
+    window.set_child(Some(&layout));
+    update_monitor.refresh();
+    window.present();
+}
+
+fn ribbon_button(glyph: Icon, text: &str) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("project-control");
+    button.add_css_class("ribbon-command");
+    button.set_child(Some(&ribbon::command_face(glyph, text, true)));
+    button.set_tooltip_text(Some(text));
+    button
+}
+
+fn append_open_export(
+    controls: &gtk::Box,
+    window: &gtk::ApplicationWindow,
+    editor: &Rc<Editor>,
+    status: &gtk::Label,
+) {
+    let open = ribbon_button(Icon::FolderOpen, tr!(Open));
+    open.set_tooltip_text(Some(tr!(OpenHelp)));
+    connect_file_button(&open, window, editor, FileCommand::Open);
+    controls.append(&open);
+
+    let rename = ribbon_button(Icon::Edit, tr!(RenameProject));
+    rename.set_tooltip_text(Some(tr!(RenameProjectHelp)));
+    let owner = window.downgrade();
+    let edit = Rc::clone(editor);
+    rename.connect_clicked(move |_| {
+        if let Some(window) = owner.upgrade() {
+            show_rename_project(&window, &edit);
+        }
+    });
+    controls.append(&rename);
+
+    let export = ribbon_button(Icon::Export, tr!(Export));
+    export.add_css_class("export-target");
+    export.set_tooltip_text(Some(tr!(ExportHelp)));
+    connect_file_button(&export, window, editor, FileCommand::Export);
+    let editor = Rc::clone(editor);
+    add_file_drop(&export, status, move |path, _, _| editor.export_to(&path));
+    controls.append(&export);
+}
+
+fn set_preview_button(button: &gtk::ToggleButton, active: bool, large: bool) {
+    let (glyph, caption) = if active {
+        (Icon::Edit, tr!(ClosePreview))
+    } else {
+        (Icon::Preview, tr!(OpenPreview))
+    };
+    if large {
+        button.set_child(Some(&ribbon::command_face(glyph, caption, true)));
+    } else {
+        button.set_child(Some(&icon(glyph, 16)));
+    }
+    button.set_tooltip_text(Some(caption));
+}
+
+fn ribbon_preview_button(toggle: &gtk::ToggleButton) -> gtk::ToggleButton {
+    let button = gtk::ToggleButton::new();
+    button.add_css_class("project-control");
+    button.add_css_class("ribbon-command");
+    button.add_css_class("ribbon-preview");
+    set_preview_button(&button, false, true);
+    toggle
+        .bind_property("active", &button, "active")
+        .bidirectional()
+        .sync_create()
+        .build();
+    button
+}
+
+fn zoom_controls(editor: &Rc<Editor>, level: &gtk::Label) -> gtk::Box {
+    let step = |symbol: &str, tooltip: &str, delta| {
+        let button = gtk::Button::with_label(symbol);
+        button.add_css_class("project-control");
+        button.add_css_class("zoom-step");
+        button.set_tooltip_text(Some(tooltip));
+        button.set_focus_on_click(false);
+        let editor = Rc::downgrade(editor);
+        button.connect_clicked(move |_| {
+            if let Some(editor) = editor.upgrade()
+                && let Some(area) = editor.area.upgrade()
+            {
+                editor.scroll_zoom(Size::new(area.width(), area.height()), None, delta);
+            }
+        });
+        button
+    };
+    level.set_width_chars(6);
+    level.set_xalign(0.5);
+    level.set_tooltip_text(Some(tr!(ZoomTooltip)));
+    let stepper = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+    stepper.append(&step("−", tr!(ZoomOut), 1.0));
+    stepper.append(level);
+    stepper.append(&step("+", tr!(ZoomIn), -1.0));
+    let controls = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    controls.set_valign(gtk::Align::Center);
+    controls.append(&stepper);
+    let fit = graphic_button(Icon::ZoomFit, tr!(Fit), true);
     fit.set_tooltip_text(Some(tr!(FitHelp)));
     fit.set_focus_on_click(false);
-    let edit = editor.clone();
-    fit.connect_clicked(move |_| edit.set_zoom(CanvasZoom::default()));
-    footer.append(&fit);
-    workspace.append(&footer);
-    body.append(&workspace);
-    body.append(&build_inspector(&editor, &layers, &geometry, &aspect_lock));
-    layout.append(&body);
-    layout.append(&build_dock(&window, &editor, &status));
-    editor.refresh();
-    window.set_child(Some(&layout));
-    window.present();
+    let editor = Rc::clone(editor);
+    fit.connect_clicked(move |_| editor.set_zoom(CanvasZoom::default()));
+    controls.append(&fit);
+    controls
 }
 
 fn connect_project_actions(
     app: &gtk::Application,
     window: &gtk::ApplicationWindow,
-    header: &gtk::HeaderBar,
+    controls: &gtk::Box,
     editor: &Rc<Editor>,
     undo: &gio::SimpleAction,
 ) {
@@ -866,14 +1926,14 @@ fn connect_project_actions(
     });
     window.add_action(undo);
     app.set_accels_for_action("win.undo", &["<Primary>z"]);
-    let new = graphic_button("document-new-symbolic", tr!(NewProject), false);
+    let new = ribbon_button(Icon::NewDocument, tr!(NewProject));
     let edit = editor.clone();
     new.connect_clicked(move |_| match edit.switch_project(None) {
         Ok(message) => edit.message(&message, false),
         Err(error) => edit.message(&error, true),
     });
-    header.pack_start(&new);
-    let projects = graphic_button("folder-symbolic", tr!(ProjectsFolder), false);
+    controls.append(&new);
+    let projects = ribbon_button(Icon::Folder, tr!(ProjectsFolder));
     let edit = editor.clone();
     projects.connect_clicked(move |_| {
         let directory = project::directory();
@@ -886,7 +1946,7 @@ fn connect_project_actions(
             edit.message(&tr!(ProjectFolderError, error = error), true);
         }
     });
-    header.pack_start(&projects);
+    controls.append(&projects);
 
     let edit = editor.clone();
     let discard = Rc::new(Cell::new(false));
@@ -993,10 +2053,7 @@ fn connect_file_button(
                     .and_then(|file| file.path())
                     .ok_or_else(|| tr!(ChooseLocalPath).to_owned())
                     .and_then(|path| match command {
-                        FileCommand::Open if project::is_project(&path) => {
-                            editor.switch_project(Some(&path))
-                        }
-                        FileCommand::Open => editor.import_theme(&path),
+                        FileCommand::Open => editor.open_path(&path),
                         FileCommand::Background => editor.load_background(&path),
                         FileCommand::Export => editor.export_to(&path),
                     });
@@ -1029,6 +2086,66 @@ fn orientation_menu() -> gtk::DropDown {
     let menu = gtk::DropDown::from_strings(&[tr!(Portrait), tr!(Landscape)]);
     menu.set_tooltip_text(Some(tr!(ScreenOrientation)));
     menu
+}
+
+fn show_rename_project(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
+    let dialog = gtk::Dialog::builder()
+        .title(tr!(RenameProjectTitle))
+        .transient_for(window)
+        .modal(true)
+        .default_width(380)
+        .resizable(false)
+        .build();
+    dialog.add_css_class("editor");
+    dialog.add_button(tr!(Cancel), gtk::ResponseType::Cancel);
+    dialog
+        .add_button(tr!(RenameProject), gtk::ResponseType::Accept)
+        .add_css_class("suggested-action");
+    dialog.set_default_response(gtk::ResponseType::Accept);
+
+    let current_name = editor.project.borrow().name().unwrap_or_default();
+    let entry = gtk::Entry::builder()
+        .text(&current_name)
+        .activates_default(true)
+        .max_length(100)
+        .build();
+    let caption = label(tr!(ProjectNameLabel), "section-title");
+    caption.set_xalign(0.0);
+    caption.set_mnemonic_widget(Some(&entry));
+    let status = wrapping_label("", "status-error");
+    status.set_visible(false);
+
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .margin_top(18)
+        .margin_bottom(12)
+        .margin_start(20)
+        .margin_end(20)
+        .build();
+    content.append(&caption);
+    content.append(&entry);
+    content.append(&status);
+    dialog.content_area().append(&content);
+
+    let edit = Rc::clone(editor);
+    let entry_focus = entry.clone();
+    dialog.connect_response(move |dialog, response| {
+        if response == gtk::ResponseType::Accept {
+            match edit.rename_project(&entry.text()) {
+                Ok(name) => edit.message(&tr!(ProjectRenamed, name = name), false),
+                Err(error) => {
+                    status.set_label(&error);
+                    status.set_visible(true);
+                    return;
+                }
+            }
+        }
+        dialog.close();
+    });
+    dialog.present();
+    entry_focus.grab_focus();
+    entry_focus.select_region(0, -1);
 }
 
 fn show_settings(window: &gtk::ApplicationWindow, editor: &Rc<Editor>, style: &gtk::CssProvider) {
@@ -1119,7 +2236,7 @@ fn show_settings(window: &gtk::ApplicationWindow, editor: &Rc<Editor>, style: &g
 }
 
 fn color_menu(style: &gtk::CssProvider, editor: &Rc<Editor>) -> gtk::MenuButton {
-    let menu = graphic_menu("color-select-symbolic", tr!(Colors));
+    let menu = graphic_menu(Icon::Palette, tr!(Colors));
     menu.set_tooltip_text(Some(tr!(ColorTheme)));
     let popup = gtk::Popover::new();
     let choices = gtk::Box::new(gtk::Orientation::Vertical, 3);
@@ -1183,115 +2300,8 @@ fn color_menu(style: &gtk::CssProvider, editor: &Rc<Editor>) -> gtk::MenuButton 
     menu
 }
 
-fn build_dock(
-    window: &gtk::ApplicationWindow,
-    editor: &Rc<Editor>,
-    status: &gtk::Label,
-) -> gtk::Box {
-    use Metric::*;
-    let dock = gtk::Box::new(gtk::Orientation::Vertical, 7);
-    dock.add_css_class("module-dock");
-    let heading = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let name = section_heading("view-grid-symbolic", tr!(DraggableBlocks));
-    name.set_hexpand(true);
-    heading.append(&name);
-
-    let pages: [(&str, &[Metric]); 5] = [
-        (
-            tr!(Essentials),
-            &[Cpu, CpuTemperature, Ram, Gpu, DiskPercent, EthernetDownload],
-        ),
-        (
-            tr!(CpuAndGpu),
-            &[
-                Cpu,
-                CpuFrequency,
-                CpuTemperature,
-                CpuFan,
-                Gpu,
-                GpuTemperature,
-                GpuFan,
-            ],
-        ),
-        (
-            tr!(MemoryAndDisk),
-            &[
-                Ram,
-                RamUsed,
-                RamFree,
-                RamTotal,
-                DiskPercent,
-                DiskUsed,
-                DiskFree,
-                DiskTotal,
-            ],
-        ),
-        (
-            tr!(Network),
-            &[EthernetDownload, EthernetUpload, WifiDownload, WifiUpload],
-        ),
-        (tr!(DateAndTime), &[Date, Time, Uptime]),
-    ];
-    let categories = gtk::DropDown::from_strings(&pages.map(|(title, _)| title));
-    categories.set_tooltip_text(Some(tr!(BlockCategory)));
-    heading.append(&categories);
-    dock.append(&heading);
-    let stack = gtk::Stack::new();
-    for (index, (title, metrics)) in pages.into_iter().enumerate() {
-        let tiles = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .activate_on_single_click(false)
-            .homogeneous(true)
-            .min_children_per_line(4)
-            .max_children_per_line(8)
-            .column_spacing(7)
-            .row_spacing(6)
-            .build();
-        for &metric in metrics {
-            let (glyph, tone) = metric_appearance(metric);
-            tiles.append(&module_tile(
-                metric.label(),
-                glyph,
-                tone,
-                Tile::Metric(metric),
-            ));
-        }
-        if index == 0 {
-            tiles.append(&module_tile(
-                tr!(Label),
-                "format-text-plaintext-symbolic",
-                "",
-                Tile::Label,
-            ));
-            let background = gtk::Button::new();
-            background.add_css_class("module-tile");
-            background.set_child(Some(&module_face(
-                tr!(Background),
-                "image-x-generic-symbolic",
-                "",
-            )));
-            background.set_tooltip_text(Some(tr!(BackgroundHelp)));
-            connect_file_button(&background, window, editor, FileCommand::Background);
-            tiles.append(&background);
-        }
-        stack.add_named(&tiles, Some(title));
-    }
-    let deck = stack.downgrade();
-    categories.connect_selected_notify(move |picker| {
-        if let Some(stack) = deck.upgrade()
-            && let Some((title, _)) = pages.get(picker.selected() as usize)
-        {
-            stack.set_visible_child_name(title);
-        }
-    });
-    dock.append(&stack);
-    dock.append(status);
-    dock
-}
-
 fn build_inspector(
     editor: &Rc<Editor>,
-    layers: &gtk::Box,
     geometry: &[gtk::Entry; 4],
     aspect_lock: &gtk::ToggleButton,
 ) -> gtk::Box {
@@ -1299,34 +2309,45 @@ fn build_inspector(
     panel.set_width_request(224);
     panel.set_hexpand(false);
     panel.add_css_class("inspector");
-    panel.append(&section_heading("view-list-symbolic", tr!(Layers)));
+    let layer_panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    layer_panel.append(&section_heading(Icon::Layers, tr!(Layers)));
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .min_content_height(60)
         .vexpand(true)
-        .child(layers)
+        .child(editor.layers.widget())
         .build();
-    panel.append(&scroll);
+    layer_panel.append(&scroll);
     let trash = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     trash.add_css_class("trash-target");
-    trash.append(&icon("user-trash-symbolic", 15));
+    trash.append(&icon(Icon::Trash, 15));
     trash.append(&label(tr!(DropToDelete), "trash-label"));
-    let target = gtk::DropTarget::new(Tile::static_type(), gdk::DragAction::COPY);
+    let target = gtk::DropTarget::new(Tile::static_type(), gdk::DragAction::MOVE);
     let edit = editor.clone();
     target.connect_drop(move |_, value, _, _| {
-        let Ok(Tile::Layer(element)) = value.get::<Tile>() else {
+        let Ok(Tile::Layer(layer)) = value.get::<Tile>() else {
             return false;
         };
-        edit.remove_elements(&[element]);
+        let elements = match layer {
+            Layer::Item(element) => vec![element],
+            Layer::Group(group) => edit.project.borrow().theme.group_elements(group),
+        };
+        if elements.is_empty() {
+            return false;
+        }
+        edit.remove_elements(&elements);
         true
     });
     trash.add_controller(target);
-    panel.append(&trash);
-    panel.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    panel.append(&section_heading(
-        "preferences-system-symbolic",
-        tr!(Appearance),
-    ));
+    layer_panel.append(&trash);
+
+    let properties = gtk::Box::new(gtk::Orientation::Vertical, 9);
+    properties.append(&editor.blocks.panel);
+
+    let drag_styles = gtk::Expander::new(Some(tr!(DragAppearance)));
+    let swatches = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    swatches.set_margin_top(6);
+    drag_styles.set_child(Some(&swatches));
 
     let formats = gtk::Grid::builder()
         .row_spacing(5)
@@ -1342,7 +2363,7 @@ fn build_inspector(
         make_draggable(&tile, Tile::Presentation(presentation));
         formats.attach(&tile, (index % 2) as i32, (index / 2) as i32, 1, 1);
     }
-    panel.append(&formats);
+    swatches.append(&formats);
     let colors = gtk::Box::new(gtk::Orientation::Horizontal, 7);
     for (class, name, color) in [
         ("ice", tr!(White), [230, 242, 255]),
@@ -1358,12 +2379,10 @@ fn build_inspector(
         make_draggable(&swatch, Tile::Color(color));
         colors.append(&swatch);
     }
-    panel.append(&colors);
+    swatches.append(&colors);
+    properties.append(&drag_styles);
 
-    panel.append(&section_heading(
-        "document-page-setup-symbolic",
-        tr!(Geometry),
-    ));
+    properties.append(&section_heading(Icon::Geometry, tr!(Geometry)));
     let bounds = gtk::Grid::builder()
         .column_spacing(5)
         .row_spacing(3)
@@ -1393,7 +2412,26 @@ fn build_inspector(
         }
     });
     bounds.attach(aspect_lock, 1, 1, 1, 1);
-    panel.append(&bounds);
+    properties.append(&bounds);
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .min_content_height(150)
+        .child(&properties)
+        .build();
+    let split = gtk::Paned::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .wide_handle(true)
+        .position(245)
+        .resize_start_child(true)
+        .resize_end_child(false)
+        .shrink_start_child(false)
+        .shrink_end_child(false)
+        .vexpand(true)
+        .start_child(&layer_panel)
+        .end_child(&scroll)
+        .build();
+    split.add_css_class("layer-split");
+    panel.append(&split);
     panel
 }
 
@@ -1470,89 +2508,90 @@ fn connect_geometry_input(input: &gtk::Entry, editor: &Rc<Editor>, field: Geomet
     input.add_controller(keys);
 }
 
-fn add_object_controls(
-    editor: &Rc<Editor>,
-    controls: &gtk::Box,
-    distribute_menu: &gtk::MenuButton,
-) {
-    use ObjectCommand::{Arrange, Distribute};
-    use ObjectOperation::{Horizontal, SameHeight, SameSize, SameWidth, Vertical};
-    for (menu_button, choices) in [
-        (
-            graphic_menu("format-justify-left-symbolic", tr!(Align)),
-            &[
-                (tr!(AlignLeft), Arrange(Horizontal(Edge::Start))),
-                (tr!(CenterHorizontally), Arrange(Horizontal(Edge::Center))),
-                (tr!(AlignRight), Arrange(Horizontal(Edge::End))),
-                (tr!(AlignTop), Arrange(Vertical(Edge::Start))),
-                (tr!(CenterVertically), Arrange(Vertical(Edge::Center))),
-                (tr!(AlignBottom), Arrange(Vertical(Edge::End))),
-            ][..],
-        ),
-        (
-            graphic_menu("view-fullscreen-symbolic", tr!(SameSize)),
-            &[
-                (tr!(CopyWidth), Arrange(SameWidth)),
-                (tr!(CopyHeight), Arrange(SameHeight)),
-                (tr!(CopySize), Arrange(SameSize)),
-            ][..],
-        ),
-        (
-            distribute_menu.clone(),
-            &[
-                (tr!(Horizontally), Distribute(Axis::Horizontal)),
-                (tr!(Vertically), Distribute(Axis::Vertical)),
-            ][..],
-        ),
+fn connect_object_actions(editor: &Rc<Editor>, window: &gtk::ApplicationWindow) {
+    for (action, commands) in [
+        (&editor.align_action, ALIGN_COMMANDS),
+        (&editor.size_action, SIZE_COMMANDS),
+        (&editor.distribute_action, DISTRIBUTE_COMMANDS),
     ] {
-        let menu = gtk::Popover::new();
-        menu.add_css_class("object-menu");
-        let entries = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        for &(name, command) in choices {
-            let button = gtk::Button::with_label(name);
-            button.add_css_class("flat");
-            let edit = Rc::downgrade(editor);
-            let popup = menu.downgrade();
-            button.connect_clicked(move |_| {
-                if let Some(popup) = popup.upgrade() {
-                    popup.popdown();
-                }
-                if let Some(editor) = edit.upgrade() {
-                    editor.apply_object_command(command);
-                }
-            });
-            entries.append(&button);
-        }
-        menu.set_child(Some(&entries));
-        menu_button.set_popover(Some(&menu));
-        controls.append(&menu_button);
-    }
-}
-
-fn add_group_controls(editor: &Rc<Editor>, window: &gtk::ApplicationWindow, controls: &gtk::Box) {
-    let entries = gio::Menu::new();
-    for (action, command, name) in [
-        (
-            &editor.group_action,
-            ObjectCommand::Group,
-            tr!(GroupObjects),
-        ),
-        (&editor.ungroup_action, ObjectCommand::Ungroup, tr!(Ungroup)),
-    ] {
-        let edit = Rc::downgrade(editor);
-        action.connect_activate(move |_, _| {
-            if let Some(editor) = edit.upgrade() {
+        let editor = Rc::downgrade(editor);
+        action.connect_activate(move |_, parameter| {
+            if let Some(editor) = editor.upgrade()
+                && let Some(index) = parameter.and_then(glib::Variant::get::<u32>)
+                && let Some(&(_, command)) = commands.get(index as usize)
+            {
                 editor.apply_object_command(command);
             }
         });
         window.add_action(action);
-        entries.append(Some(name), Some(&format!("win.{}", action.name())));
     }
-    let menu = gtk::PopoverMenu::from_model(Some(&entries));
-    menu.add_css_class("object-menu");
-    let button = graphic_menu("insert-link-symbolic", tr!(Group));
-    button.set_popover(Some(&menu));
-    controls.append(&button);
+
+    for (action, command) in [
+        (&editor.group_action, ObjectCommand::Group),
+        (&editor.ungroup_action, ObjectCommand::Ungroup),
+    ] {
+        let editor = Rc::downgrade(editor);
+        action.connect_activate(move |_, _| {
+            if let Some(editor) = editor.upgrade() {
+                editor.apply_object_command(command);
+            }
+        });
+        window.add_action(action);
+    }
+}
+
+fn arrange_controls(editor: &Editor, [align, size, distribute, group]: [i32; 4]) -> [gtk::Grid; 4] {
+    let [alignment, sizes, distribution] = [
+        (&editor.align_action, ALIGN_COMMANDS, align),
+        (&editor.size_action, SIZE_COMMANDS, size),
+        (&editor.distribute_action, DISTRIBUTE_COMMANDS, distribute),
+    ]
+    .map(|(action, commands, columns)| {
+        let action_name = format!("win.{}", action.name());
+        let buttons = commands
+            .iter()
+            .enumerate()
+            .map(|(index, &(label, command))| {
+                let button = ribbon::arrange_button(i18n::text(label), command);
+                button.set_action_target_value(Some(&(index as u32).to_variant()));
+                button.set_action_name(Some(&action_name));
+                button
+            });
+        arrange_grid(buttons, columns)
+    });
+
+    let grouping = arrange_grid(
+        [
+            (
+                tr!(GroupObjects),
+                ObjectCommand::Group,
+                &editor.group_action,
+            ),
+            (tr!(Ungroup), ObjectCommand::Ungroup, &editor.ungroup_action),
+        ]
+        .into_iter()
+        .map(|(label, command, action)| {
+            let button = ribbon::arrange_button(label, command);
+            button.set_action_name(Some(&format!("win.{}", action.name())));
+            button
+        }),
+        group,
+    );
+    [alignment, sizes, distribution, grouping]
+}
+
+fn arrange_grid(buttons: impl IntoIterator<Item = gtk::Button>, columns: i32) -> gtk::Grid {
+    let grid = gtk::Grid::builder()
+        .row_spacing(4)
+        .column_spacing(4)
+        .valign(gtk::Align::Center)
+        .css_classes(["arrange-buttons"])
+        .build();
+    for (index, button) in buttons.into_iter().enumerate() {
+        let index = index as i32;
+        grid.attach(&button, index % columns, index / columns, 1, 1);
+    }
+    grid
 }
 
 fn build_workspace(
@@ -1560,9 +2599,8 @@ fn build_workspace(
     window: &gtk::ApplicationWindow,
     area: &gtk::DrawingArea,
     empty: &gtk::Box,
-    toolbar: &gtk::Box,
     status: &gtk::Label,
-) -> gtk::Box {
+) -> (gtk::Box, gtk::DropTarget, gtk::DropTargetAsync) {
     let workspace = gtk::Box::new(gtk::Orientation::Vertical, 7);
     workspace.set_hexpand(true);
     workspace.add_css_class("workspace");
@@ -1574,7 +2612,6 @@ fn build_workspace(
     captions.append(&label(tr!(Canvas), "section-title"));
     captions.append(&label(tr!(SimulatedPreview), "secondary"));
     heading.append(&captions);
-    heading.append(toolbar);
     workspace.append(&heading);
 
     let preview = editor.clone();
@@ -1585,13 +2622,18 @@ fn build_workspace(
             .zoom
             .get()
             .viewport(Size::new(width, height), theme.profile.size());
-        if let Err(error) = draw_editor(
-            context,
-            theme,
-            viewport,
-            &preview.selection.borrow(),
-            preview.guides.get(),
-        ) {
+        let selection = preview.selection.borrow();
+        let affected = preview.checks.affected.borrow();
+        let mode = match preview.preview.get() {
+            Some(scenario) => CanvasMode::Preview(scenario),
+            None => CanvasMode::Editing {
+                selected: &selection,
+                guides: preview.guides.get(),
+                issues: &affected,
+                outlines: preview.show_outlines.get(),
+            },
+        };
+        if let Err(error) = draw_editor(context, theme, viewport, mode) {
             eprintln!("{}", tr!(PreviewError, error = error));
         }
     });
@@ -1607,8 +2649,7 @@ fn build_workspace(
     empty.set_halign(gtk::Align::Center);
     empty.set_valign(gtk::Align::Center);
     empty.add_css_class("empty");
-    let image = gtk::Image::from_icon_name("image-x-generic-symbolic");
-    image.set_pixel_size(28);
+    let image = icon(Icon::Image, 28);
     empty.append(&image);
     empty.append(&label(tr!(DropImageOrItem), "empty-text"));
     canvas.add_overlay(empty);
@@ -1621,27 +2662,15 @@ fn build_workspace(
         };
         let viewport = edit.viewport(&widget);
         let point = viewport.pointer(x, y);
-        match edit.place_tile(tile, point, viewport.contains(point)) {
-            Ok(selection) => {
-                edit.select(selection);
-                edit.refresh();
-                if let Some(area) = edit.area.upgrade() {
-                    area.grab_focus();
-                }
-                edit.save_soon();
-                edit.message("", false);
-                true
-            }
-            Err(error) => {
-                edit.message(&error, true);
-                false
-            }
-        }
+        edit.insert_tile(tile, point, viewport.contains(point))
     });
-    canvas.add_controller(target);
+    canvas.add_controller(target.clone());
     let edit = editor.clone();
     let canvas_ref = canvas.downgrade();
-    add_file_drop(&canvas, status, move |path, x, y| {
+    let file_target = add_file_drop(&canvas, status, move |path, x, y| {
+        if edit.preview.get().is_some() {
+            return Err(tr!(ExitPreviewToEdit).into());
+        }
         let canvas = canvas_ref.upgrade().ok_or(tr!(CanvasClosed))?;
         if project::is_project(&path) {
             return edit.switch_project(Some(&path));
@@ -1670,10 +2699,9 @@ fn build_workspace(
         edit.save_soon();
         Ok(tr!(LabelLoaded).into())
     });
-
     canvas.set_vexpand(true);
     workspace.append(&canvas);
-    workspace
+    (workspace, target, file_target)
 }
 
 #[derive(Clone, Copy)]
@@ -1735,11 +2763,7 @@ fn connect_canvas_view(
             && let Some(widget) = controller.widget()
         {
             let area = Size::new(widget.width(), widget.height());
-            let cursor = pointer
-                .get()
-                .unwrap_or((f64::from(area.width) / 2.0, f64::from(area.height) / 2.0));
-            let screen = edit.project.borrow().theme.profile.size();
-            edit.set_zoom(edit.zoom.get().scrolled(area, screen, cursor, dy));
+            edit.scroll_zoom(area, pointer.get(), dy);
         }
         glib::Propagation::Stop
     });
@@ -1750,14 +2774,20 @@ fn connect_canvas_view(
     let edit = editor.clone();
     let window_ref = window.downgrade();
     keys.connect_key_pressed(move |_, key, _, state| {
-        if key != gdk::Key::space
-            || !(state & gtk::accelerator_get_default_mod_mask()).is_empty()
-            || !motion.contains_pointer()
-            || window_ref
-                .upgrade()
-                .and_then(|window| GtkWindowExt::focus(&window))
-                .is_some_and(|focus| focus.is::<gtk::Editable>())
+        if key != gdk::Key::space || !(state & gtk::accelerator_get_default_mod_mask()).is_empty() {
+            return glib::Propagation::Proceed;
+        }
+        let canvas_focused = match window_ref
+            .upgrade()
+            .and_then(|window| GtkWindowExt::focus(&window))
         {
+            None => motion.contains_pointer(),
+            Some(focus) => edit
+                .area
+                .upgrade()
+                .is_some_and(|area| focus == area.upcast::<gtk::Widget>()),
+        };
+        if !canvas_focused {
             return glib::Propagation::Proceed;
         }
         if edit.pan.get().is_none() {
@@ -1776,7 +2806,11 @@ fn connect_canvas_view(
     window.connect_is_active_notify(move |window| {
         if !window.is_active() {
             edit.set_space_held(false);
-            edit.pan.take();
+            if edit.pan.take().is_some()
+                && let Some(area) = edit.area.upgrade()
+            {
+                area.set_cursor_from_name(None);
+            }
         }
     });
 }
@@ -1785,6 +2819,9 @@ fn connect_canvas_keys(area: &gtk::DrawingArea, editor: &Rc<Editor>) {
     let keys = gtk::EventControllerKey::new();
     let edit = editor.clone();
     keys.connect_key_pressed(move |_, key, _, state| {
+        if edit.preview.get().is_some() {
+            return glib::Propagation::Proceed;
+        }
         let modifiers = state & gtk::accelerator_get_default_mod_mask();
         if edit.drag.borrow().is_some() {
             return glib::Propagation::Proceed;
@@ -1847,6 +2884,9 @@ fn connect_movement(area: &gtk::DrawingArea, editor: &Rc<Editor>) {
             let zoom = edit.zoom.get();
             edit.pan.set(Some(zoom));
             widget.set_cursor_from_name(zoom.is_zoomed_in().then_some("grabbing"));
+            return;
+        }
+        if edit.preview.get().is_some() {
             return;
         }
         let viewport = edit.viewport(&widget);
@@ -1931,6 +2971,7 @@ fn connect_movement(area: &gtk::DrawingArea, editor: &Rc<Editor>) {
                 }
             }
             edit.update_geometry(theme, &edit.selection.borrow());
+            edit.checks.update(theme);
             edit.draw();
         }
     });
@@ -1978,6 +3019,10 @@ fn connect_movement(area: &gtk::DrawingArea, editor: &Rc<Editor>) {
                 widget.set_cursor_from_name(edit.zoom.get().is_zoomed_in().then_some("grab"));
                 return;
             }
+            if edit.preview.get().is_some() {
+                widget.set_cursor_from_name(None);
+                return;
+            }
             let viewport = edit.viewport(&widget);
             let hit = pick(
                 &edit.project.borrow().theme,
@@ -2015,90 +3060,29 @@ fn pick(
     Some(CanvasHit::Move(element, theme.rect(element)?))
 }
 
-fn layer_row(
-    editor: &Rc<Editor>,
-    element: Element,
-    text: &str,
-    glyph: &str,
-    group: Option<i32>,
-) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 7);
-    row.add_css_class("layer-row");
-    row.set_tooltip_text(Some(text));
-    row.append(&icon(glyph, 15));
-    let text = label(text, "layer-name");
-    text.set_hexpand(true);
-    text.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    text.set_max_width_chars(18);
-    row.append(&text);
-    if let Some(group) = group {
-        let indicator = icon("insert-link-symbolic", 13);
-        indicator.add_css_class("group-icon");
-        indicator.set_tooltip_text(Some(&tr!(GroupId, group = group)));
-        row.append(&indicator);
-    }
-    row.append(&gtk::Image::from_icon_name("list-drag-handle-symbolic"));
-    make_draggable(&row, Tile::Layer(element));
-    let click = gtk::GestureClick::new();
-    let edit = editor.clone();
-    click.connect_released(move |click, _, _, _| {
-        if let Some(area) = edit.area.upgrade() {
-            area.grab_focus();
-        }
-        if click
-            .current_event_state()
-            .contains(gdk::ModifierType::CONTROL_MASK)
-        {
-            edit.toggle_selection(element);
-        } else {
-            edit.select(Some(element));
-        }
-    });
-    row.add_controller(click);
-    let target = gtk::DropTarget::new(Tile::static_type(), gdk::DragAction::COPY);
-    let edit = editor.clone();
-    target.connect_drop(move |target, value, _, y| {
-        let Ok(Tile::Layer(source @ Element::Item(_))) = value.get::<Tile>() else {
-            return false;
-        };
-        let above = target
-            .widget()
-            .is_some_and(|row| y < f64::from(row.height()) / 2.0);
-        edit.cancel_drag();
-        edit.project
-            .borrow_mut()
-            .change(|theme| theme.reorder(source, element, above));
-        edit.select(Some(source));
-        edit.refresh();
-        edit.save_soon();
-        true
-    });
-    row.add_controller(target);
-    row
-}
-
-fn metric_appearance(metric: Metric) -> (&'static str, &'static str) {
+fn metric_appearance(metric: Metric) -> (Icon, &'static str) {
     use Metric::*;
     match metric {
-        Cpu => ("emblem-system-symbolic", "tone-cpu"),
-        CpuFrequency => ("power-profile-performance-symbolic", "tone-cpu"),
-        Gpu => ("video-display-symbolic", "tone-gpu"),
-        CpuTemperature | GpuTemperature => ("weather-clear-symbolic", "tone-temperature"),
-        CpuFan | GpuFan => ("weather-windy-symbolic", "tone-temperature"),
-        Ram | RamUsed | RamFree | RamTotal => ("media-flash-symbolic", "tone-memory"),
-        DiskPercent | DiskUsed | DiskFree | DiskTotal => ("drive-harddisk-symbolic", "tone-disk"),
-        EthernetDownload => ("network-receive-symbolic", "tone-network"),
-        EthernetUpload => ("network-transmit-symbolic", "tone-network"),
-        WifiDownload | WifiUpload => ("network-wireless-signal-excellent-symbolic", "tone-network"),
-        Date => ("x-office-calendar-symbolic", ""),
-        Time | Uptime => ("preferences-system-time-symbolic", ""),
+        Cpu => (Icon::Cpu, "tone-cpu"),
+        CpuFrequency => (Icon::CpuFrequency, "tone-cpu"),
+        Gpu => (Icon::Gpu, "tone-gpu"),
+        GpuMemoryUsed => (Icon::GpuMemory, "tone-gpu"),
+        CpuTemperature | GpuTemperature => (Icon::Temperature, "tone-temperature"),
+        CpuFan | GpuFan => (Icon::Fan, "tone-temperature"),
+        Ram | RamUsed | RamFree | RamTotal => (Icon::Memory, "tone-memory"),
+        DiskPercent | DiskUsed | DiskFree | DiskTotal => (Icon::Disk, "tone-disk"),
+        EthernetDownload => (Icon::NetworkDownload, "tone-network"),
+        EthernetUpload => (Icon::NetworkUpload, "tone-network"),
+        WifiDownload => (Icon::WifiDownload, "tone-network"),
+        WifiUpload => (Icon::WifiUpload, "tone-network"),
+        Date => (Icon::Calendar, ""),
+        Time => (Icon::Clock, ""),
+        Uptime => (Icon::Uptime, ""),
     }
 }
 
-fn icon(name: &str, size: i32) -> gtk::Image {
-    let image = gtk::Image::from_icon_name(name);
-    image.set_pixel_size(size);
-    image
+fn icon(glyph: Icon, size: i32) -> gtk::DrawingArea {
+    icons::widget(glyph, size)
 }
 
 fn format_icon(presentation: Presentation) -> gtk::DrawingArea {
@@ -2153,7 +3137,7 @@ fn format_icon(presentation: Presentation) -> gtk::DrawingArea {
     glyph
 }
 
-fn graphic_label(glyph: &str, text: &str, show_text: bool) -> gtk::Box {
+fn graphic_label(glyph: Icon, text: &str, show_text: bool) -> gtk::Box {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     content.set_halign(gtk::Align::Center);
     content.append(&icon(glyph, 16));
@@ -2163,7 +3147,7 @@ fn graphic_label(glyph: &str, text: &str, show_text: bool) -> gtk::Box {
     content
 }
 
-fn graphic_button(glyph: &str, text: &str, show_text: bool) -> gtk::Button {
+fn graphic_button(glyph: Icon, text: &str, show_text: bool) -> gtk::Button {
     let button = gtk::Button::new();
     button.add_css_class("project-control");
     button.set_child(Some(&graphic_label(glyph, text, show_text)));
@@ -2171,7 +3155,7 @@ fn graphic_button(glyph: &str, text: &str, show_text: bool) -> gtk::Button {
     button
 }
 
-fn graphic_menu(glyph: &str, text: &str) -> gtk::MenuButton {
+fn graphic_menu(glyph: Icon, text: &str) -> gtk::MenuButton {
     let menu = gtk::MenuButton::new();
     menu.set_always_show_arrow(true);
     menu.set_child(Some(&graphic_label(glyph, text, true)));
@@ -2179,7 +3163,7 @@ fn graphic_menu(glyph: &str, text: &str) -> gtk::MenuButton {
     menu
 }
 
-fn section_heading(glyph: &str, text: &str) -> gtk::Box {
+fn section_heading(glyph: Icon, text: &str) -> gtk::Box {
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let mark = icon(glyph, 15);
     mark.add_css_class("section-icon");
@@ -2192,7 +3176,7 @@ fn centered_label(text: &str) -> gtk::Label {
     gtk::Label::builder().label(text).xalign(0.5).build()
 }
 
-fn module_face(text: &str, glyph: &str, tone: &str) -> gtk::Box {
+fn module_face(text: &str, glyph: Icon, tone: &str) -> gtk::Box {
     let face = gtk::Box::new(gtk::Orientation::Vertical, 4);
     face.set_valign(gtk::Align::Center);
     let mark = icon(glyph, 24);
@@ -2209,19 +3193,15 @@ fn module_face(text: &str, glyph: &str, tone: &str) -> gtk::Box {
     face
 }
 
-fn module_tile(text: &str, glyph: &str, tone: &str, tile: Tile) -> gtk::Box {
-    let face = module_face(text, glyph, tone);
-    face.set_valign(gtk::Align::Fill);
-    face.add_css_class("module-tile");
-    face.set_tooltip_text(Some(&tr!(DragOntoCanvas, text = text)));
-    make_draggable(&face, tile);
-    face
-}
-
-fn make_draggable(widget: &impl IsA<gtk::Widget>, tile: Tile) {
+fn make_draggable(widget: &impl IsA<gtk::Widget>, tile: Tile) -> gtk::DragSource {
     widget.set_cursor_from_name(Some("grab"));
+    let action = if matches!(tile, Tile::Layer(_)) {
+        gdk::DragAction::MOVE
+    } else {
+        gdk::DragAction::COPY
+    };
     let source = gtk::DragSource::builder()
-        .actions(gdk::DragAction::COPY)
+        .actions(action)
         .content(&gdk::ContentProvider::for_value(&tile.to_value()))
         .build();
     source.connect_drag_begin(|source, _| {
@@ -2230,7 +3210,8 @@ fn make_draggable(widget: &impl IsA<gtk::Widget>, tile: Tile) {
             source.set_icon(Some(&preview), widget.width() / 2, widget.height() / 2);
         }
     });
-    widget.add_controller(source);
+    widget.add_controller(source.clone());
+    source
 }
 
 fn wrapping_label(text: &str, class: &str) -> gtk::Label {
@@ -2247,7 +3228,7 @@ fn add_file_drop(
     widget: &impl IsA<gtk::Widget>,
     status: &gtk::Label,
     handle: impl Fn(PathBuf, f64, f64) -> Result<String, String> + 'static,
-) {
+) -> gtk::DropTargetAsync {
     let formats = gdk::ContentFormats::new(&[URI_LIST]);
     let target = gtk::DropTargetAsync::new(Some(formats), gdk::DragAction::COPY);
     target.connect_drag_enter(|_, _, _, _| gdk::DragAction::COPY);
@@ -2296,7 +3277,8 @@ fn add_file_drop(
         );
         true
     });
-    widget.add_controller(target);
+    widget.add_controller(target.clone());
+    target
 }
 
 async fn read_dropped_path(stream: gio::InputStream) -> Result<PathBuf, String> {
@@ -2329,6 +3311,7 @@ fn label(text: &str, class: &str) -> gtk::Label {
 
 fn set_status(label: &gtk::Label, message: &str, error: bool) {
     label.set_label(message);
+    label.set_visible(!message.is_empty());
     label.set_tooltip_text((!message.is_empty()).then_some(message));
     if error {
         label.add_css_class("status-error");

@@ -3,6 +3,12 @@
     background: @editor_bg;
 }
 
+/* Breeze's negative margins can make a scrollbar thumb request a negative size. */
+.editor scrollbar slider {
+    margin: 0;
+    border-width: 0;
+}
+
 .editor-header {
     color: @editor_text;
     background: @editor_surface;
@@ -35,8 +41,14 @@
 .save-status { font-size: 11px; }
 .status { min-height: 18px; }
 .status-error { color: @editor_error; }
+.editor-status {
+    padding: 3px 14px 5px;
+    background: @editor_surface;
+}
 
-.project-control, .editor dropdown > button, .editor-header menubutton > button, .object-toolbar menubutton > button,
+.project-control, .editor dropdown > button, .editor-header menubutton > button,
+.ribbon-menus menubutton > button,
+.theme-checks > button,
 .format-tile, .module-tile {
     color: @editor_text;
     background: @editor_surface;
@@ -46,20 +58,23 @@
     text-shadow: none;
 }
 
-.project-control, .editor dropdown > button, .editor-header menubutton > button, .object-toolbar menubutton > button {
+.project-control, .editor dropdown > button, .editor-header menubutton > button,
+.ribbon-menus menubutton > button,
+.theme-checks > button {
     padding: 5px 9px;
     min-height: 25px;
 }
 
 .project-control:hover, .editor dropdown > button:hover,
+.project-control:checked, .theme-checks > button:hover, .theme-checks > button:checked,
 .editor-header menubutton > button:hover, .editor-header menubutton > button:checked,
-.object-toolbar menubutton > button:hover, .object-toolbar menubutton > button:checked,
+.ribbon-menus menubutton > button:hover, .ribbon-menus menubutton > button:checked,
 .format-tile:hover, .module-tile:hover {
     background: @editor_soft;
     border-color: @editor_active_line;
 }
 
-.project-control:disabled, .object-toolbar menubutton > button:disabled {
+.project-control:disabled {
     color: @editor_muted;
     background: @editor_bg;
     opacity: 0.62;
@@ -139,16 +154,131 @@
 
 .section-icon { color: @editor_accent; }
 
-.object-toolbar {
-    padding: 3px;
+.theme-check-list { background: transparent; }
+.theme-check-list > row { border-radius: 6px; }
+.theme-check-list > row.check-action:hover, .theme-check-list > row.check-action:focus-visible {
+    background: @editor_soft;
+}
+.check-message { padding: 8px; }
+
+.editor-ribbon {
     background: @editor_surface;
-    border: 1px solid @editor_line;
-    border-radius: 11px;
+    border-bottom: 1px solid @editor_line;
 }
 
-.object-toolbar menubutton > button {
+.ribbon-bar {
+    padding: 0 10px;
+    background: @editor_bg;
+    border-bottom: 1px solid @editor_line;
+}
+
+.ribbon-bar stackswitcher button {
+    min-width: 0;
+    min-height: 32px;
+    padding: 2px 9px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: @editor_text;
+    box-shadow: none;
+    font-weight: 500;
+}
+
+.ribbon-bar stackswitcher button:hover {
+    background: @editor_soft;
+}
+
+/* The five insertion pages form the final group of tabs. */
+.ribbon-bar stackswitcher > button:nth-last-child(-n+5) {
+    background: mix(@editor_bg, @editor_accent, 0.13);
+}
+
+.ribbon-bar stackswitcher > button:nth-last-child(-n+5):hover {
+    background: @editor_soft;
+}
+
+.ribbon-bar stackswitcher > button:nth-last-child(5) {
+    border-top-left-radius: 6px;
+}
+
+.ribbon-bar stackswitcher > button:last-child {
+    border-top-right-radius: 6px;
+}
+
+.ribbon-bar stackswitcher button:checked {
+    color: @editor_accent;
+    border-bottom-color: @editor_accent;
+    font-weight: 700;
+}
+
+.ribbon-page {
+    min-height: 91px;
+    padding: 7px 8px 5px;
+}
+
+.ribbon-group {
+    padding: 0 10px;
+    border-right: 1px solid @editor_line;
+}
+
+.ribbon-group:last-child {
+    border-right: 0;
+}
+
+.ribbon-caption {
+    color: @editor_muted;
+    font-size: 11px;
+}
+
+.ribbon-command {
+    min-width: 62px;
+    min-height: 54px;
+    border-radius: 6px;
+}
+
+.ribbon-command image, .ribbon-command .app-icon {
+    color: @editor_accent;
+}
+
+.ribbon-command .ribbon-outline-icon {
+    color: @editor_accent;
+}
+
+.ribbon-command.export-target image, .ribbon-command.export-target .app-icon {
+    color: @editor_on_accent;
+}
+
+.ribbon-preview {
+    background: @editor_soft;
+    color: @editor_accent;
+}
+
+.project-control.zoom-step {
+    min-width: 20px;
+    padding: 5px 6px;
+    font-weight: 650;
+}
+
+.project-control.screen-orientation:checked {
+    background: @editor_accent;
+    color: @editor_on_accent;
     border-color: transparent;
-    padding: 4px 7px;
+}
+
+.arrange-shortcuts separator {
+    background: @editor_line;
+}
+
+.arrange-buttons .project-control {
+    min-width: 24px;
+    min-height: 20px;
+    padding: 3px 8px;
+    border-radius: 6px;
+}
+
+.arrange-buttons .project-control:disabled {
+    opacity: 1;
 }
 
 .inspector {
@@ -161,6 +291,10 @@
     background: @editor_line;
     min-height: 1px;
 }
+.inspector .layer-split > separator {
+    min-height: 7px;
+    background: linear-gradient(transparent 3px, @editor_line 3px, @editor_line 4px, transparent 4px);
+}
 
 .layer-row {
     padding: 6px 7px;
@@ -168,15 +302,42 @@
     border-radius: 7px;
 }
 
-.layer-row:hover, .layer-row:drop(active), .selected-layer {
+.layer-row:hover, .layer-row:focus-visible, .selected-layer {
     background: @editor_soft;
     border-color: @editor_active_line;
 }
 
 .reference-layer, .reference-layer:hover { border-color: @editor_reference; }
 .layer-name { color: @editor_text; font-size: 12px; }
-.layer-row image { color: @editor_muted; }
-.layer-row .group-icon { color: @editor_accent; }
+.layer-row image, .layer-row .app-icon { color: @editor_muted; }
+.layer-group .layer-name { font-weight: 700; }
+.layer-group image, .layer-group .app-icon { color: @editor_accent; }
+.layer-children {
+    margin-left: 13px;
+    padding-left: 6px;
+    border-left: 1px solid @editor_active_line;
+}
+.layer-disclosure {
+    min-width: 16px;
+    min-height: 16px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.layer-disclosure:hover, .layer-disclosure:focus-visible { background: @editor_soft; }
+.layer-root-drop {
+    padding: 5px 7px;
+    border: 1px dashed @editor_line;
+    border-radius: 7px;
+    color: @editor_muted;
+}
+.layer-drop-above { box-shadow: inset 0 2px @editor_accent; }
+.layer-drop-below { box-shadow: inset 0 -2px @editor_accent; }
+.layer-drop-inside {
+    background: @editor_soft;
+    border-color: @editor_accent;
+}
 
 .trash-target {
     padding: 7px;
@@ -211,7 +372,7 @@
 
 .geometry-cell { padding: 0 2px 2px; }
 .geometry-key { color: @editor_muted; font-size: 10px; }
-.geometry-value {
+.geometry-value, .block-text-entry, .layer-name-entry {
     color: @editor_text;
     background: @editor_surface;
     border: 1px solid @editor_line;
@@ -219,11 +380,11 @@
     box-shadow: none;
     padding: 2px 7px;
     min-height: 23px;
-    font-family: monospace;
     font-size: 12px;
 }
+.geometry-value { font-family: monospace; }
 
-.geometry-value:focus-within {
+.geometry-value:focus-within, .block-text-entry:focus-within, .layer-name-entry:focus-within {
     border-color: @editor_active_line;
     box-shadow: inset 0 0 0 1px @editor_active_line;
 }
@@ -252,14 +413,10 @@
 
 .aspect-lock:disabled { opacity: 0.55; }
 
-.module-dock {
-    padding: 9px 14px 5px;
-    background: @editor_surface;
-    border-top: 1px solid @editor_line;
-}
-
 .module-tile {
-    padding: 7px 4px 6px;
+    min-width: 65px;
+    padding: 5px 7px;
+    border-radius: 6px;
     font-size: 12px;
     font-weight: 600;
 }
@@ -281,4 +438,90 @@
 .editor button:focus-visible, .editor dropdown > button:focus-visible {
     outline: 2px solid @editor_active_line;
     outline-offset: -2px;
+}
+
+.update-dot {
+    min-width: 7px;
+    min-height: 7px;
+    border-radius: 99px;
+    background: @editor_accent;
+}
+
+.project-control.about-button.update-available {
+    border-color: @editor_active_line;
+    background: @editor_soft;
+}
+
+.update-banner {
+    padding: 6px 14px;
+    background: @editor_soft;
+    border-bottom: 1px solid @editor_active_line;
+}
+
+.update-banner-text {
+    color: @editor_text;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.update-banner-close {
+    padding: 3px 6px;
+    min-height: 20px;
+}
+
+.about-icon {
+    padding: 10px;
+    border-radius: 12px;
+}
+
+.about-title {
+    font-size: 17px;
+    font-weight: 720;
+    color: @editor_text;
+}
+
+.about-card {
+    padding: 12px 14px;
+    background: @editor_surface;
+    border: 1px solid @editor_line;
+    border-radius: 9px;
+}
+
+.about-value {
+    color: @editor_text;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.about-version-new {
+    color: @editor_accent;
+    font-weight: 700;
+}
+
+.about-refresh {
+    padding: 3px 6px;
+    min-height: 22px;
+    min-width: 24px;
+}
+
+.about-link {
+    padding: 0;
+    min-height: 0;
+    color: @editor_accent;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    font-size: 13px;
+}
+
+.about-link:hover {
+    color: @editor_accent_hover;
+    text-decoration: underline;
+}
+
+.about-update-alert {
+    padding: 10px 12px;
+    background: @editor_soft;
+    border: 1px solid @editor_active_line;
+    border-radius: 9px;
 }

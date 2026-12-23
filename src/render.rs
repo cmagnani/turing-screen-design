@@ -1,14 +1,17 @@
+use std::collections::HashSet;
+
 use cairo::{Context, FontSlant, FontWeight};
 use gtk::gdk::prelude::*;
 
+use crate::metric::Scenario;
+pub use crate::theme::METER_TRACK;
 use crate::theme::{
-    Color, Content, Element, Guides, Item, Metric, Point, Presentation, RADIAL_END, RADIAL_START,
-    Rect, Size, TextAlign, Theme, radial_text_rect, radial_width,
+    Color, Content, Element, Guides, Item, Point, Presentation, RadialStyle, Rect, Size, TextAlign,
+    Theme, VerticalAlign, radial_text_rect, radial_width,
 };
 
-pub const MONITOR_FONT: &str = "roboto-mono/RobotoMono-Regular.ttf";
+pub use crate::theme::DEFAULT_FONT as MONITOR_FONT;
 pub const METRIC_LABEL: Color = [178, 193, 214];
-pub const METER_TRACK: Color = [47, 62, 84];
 const GUIDE_COLOR: Color = [154, 184, 255];
 const REFERENCE_COLOR: Color = [255, 202, 123];
 
@@ -84,6 +87,14 @@ impl CanvasZoom {
             ..self
         }
     }
+
+    pub fn centered(self, screen: Size, point: Point) -> Self {
+        Self {
+            center_x: f64::from(point.x) / f64::from(screen.width),
+            center_y: f64::from(point.y) / f64::from(screen.height),
+            ..self
+        }
+    }
 }
 
 fn canvas_origin(area: i32, scaled: f64, center: f64) -> f64 {
@@ -130,16 +141,27 @@ impl Viewport {
 
     pub fn group_handle(self, bounds: Rect) -> Rect {
         let size = self.handle_size();
-        Rect::new(bounds.right() - 1, bounds.bottom() - 1, size, size)
+        let x = (bounds.right() - 1).min((self.screen.width - size).max(0));
+        let y = (bounds.bottom() - 1).min((self.screen.height - size).max(0));
+        Rect::new(x, y, size, size)
     }
+}
+
+pub enum CanvasMode<'a> {
+    Editing {
+        selected: &'a [Element],
+        guides: Guides,
+        issues: &'a HashSet<Element>,
+        outlines: bool,
+    },
+    Preview(Scenario),
 }
 
 pub fn draw_editor(
     context: &Context,
     theme: &Theme,
     viewport: Viewport,
-    selected: &[Element],
-    guides: Guides,
+    mode: CanvasMode<'_>,
 ) -> Result<(), cairo::Error> {
     let circular = theme.profile.is_circular();
     context.save()?;
@@ -156,7 +178,11 @@ pub fn draw_editor(
     screen_outline(context, visible, circular);
     context.clip();
     draw_backdrop(context, theme)?;
-    draw_items(context, theme)?;
+    let scenario = match mode {
+        CanvasMode::Editing { .. } => Scenario::Load,
+        CanvasMode::Preview(scenario) => scenario,
+    };
+    draw_items(context, theme, scenario)?;
     context.restore()?;
 
     context.set_line_width(1.0 / viewport.scale);
@@ -164,11 +190,30 @@ pub fn draw_editor(
     set_color(context, [66, 83, 112]);
     context.stroke()?;
 
-    if let Some((first, second)) = theme.overlap() {
-        set_color(context, [255, 139, 143]);
-        rectangle(context, first.rect);
-        rectangle(context, second.rect);
+    let CanvasMode::Editing {
+        selected,
+        guides,
+        issues,
+        outlines,
+    } = mode
+    else {
+        context.restore()?;
+        return context.restore();
+    };
+    if outlines {
+        context.save()?;
+        context.set_line_width(1.0 / viewport.scale);
+        for item in &theme.items {
+            if !selected.contains(&item.element()) && !issues.contains(&item.element()) {
+                rectangle(context, item.rect);
+            }
+        }
+        context.set_source_rgba(16.0 / 255.0, 23.0 / 255.0, 35.0 / 255.0, 0.55);
+        context.stroke_preserve()?;
+        context.set_dash(&[3.0 / viewport.scale, 3.0 / viewport.scale], 0.0);
+        context.set_source_rgba(154.0 / 255.0, 184.0 / 255.0, 1.0, 0.9);
         context.stroke()?;
+        context.restore()?;
     }
     for element in selected {
         let Some(rect) = theme.rect(*element) else {
@@ -191,8 +236,16 @@ pub fn draw_editor(
         }
     }
 
-    set_color(context, GUIDE_COLOR);
     context.set_dash(&[4.0 / viewport.scale, 3.0 / viewport.scale], 0.0);
+    set_color(context, [255, 139, 143]);
+    for item in &theme.items {
+        if issues.contains(&item.element()) {
+            rectangle(context, item.rect);
+        }
+    }
+    context.stroke()?;
+
+    set_color(context, GUIDE_COLOR);
     if let Some(x) = guides.x {
         context.move_to(f64::from(x), 0.0);
         context.line_to(f64::from(x), f64::from(viewport.screen.height));
@@ -288,7 +341,9 @@ pub fn draw_backdrop(context: &Context, theme: &Theme) -> Result<(), cairo::Erro
     }
     for item in &theme.items {
         if let Some(style) = &item.imported {
-            if let Some(color) = style.background {
+            if item.show_background
+                && let Some(color) = style.background
+            {
                 let region = match item.content {
                     Content::Label(_) => item.rect,
                     Content::Metric(_, presentation) => item.metric_value_rect(presentation),
@@ -300,18 +355,20 @@ pub fn draw_backdrop(context: &Context, theme: &Theme) -> Result<(), cairo::Erro
             continue;
         }
         if let Content::Metric(_, presentation) = item.content {
-            rectangle(context, item.rect);
-            set_color(context, [22, 33, 50]);
-            context.fill()?;
-            context.rectangle(
-                f64::from(item.rect.position.x) + 0.5,
-                f64::from(item.rect.position.y) + 0.5,
-                f64::from(item.rect.size.width) - 1.0,
-                f64::from(item.rect.size.height) - 1.0,
-            );
-            context.set_line_width(1.0);
-            set_color(context, [78, 105, 154]);
-            context.stroke()?;
+            if item.show_background {
+                rectangle(context, item.rect);
+                set_color(context, [22, 33, 50]);
+                context.fill()?;
+                context.rectangle(
+                    f64::from(item.rect.position.x) + 0.5,
+                    f64::from(item.rect.position.y) + 0.5,
+                    f64::from(item.rect.size.width) - 1.0,
+                    f64::from(item.rect.size.height) - 1.0,
+                );
+                context.set_line_width(1.0);
+                set_color(context, [78, 105, 154]);
+                context.stroke()?;
+            }
             if presentation == Presentation::Bar {
                 rectangle(context, item.metric_value_rect(presentation));
                 set_color(context, METER_TRACK);
@@ -329,6 +386,9 @@ fn font_size(text: &str, rect: Rect, max: i32) -> i32 {
 }
 
 pub fn item_font_size(item: &Item, text: &str, rect: Rect, fallback: i32) -> i32 {
+    if let Some(size) = item.font_size {
+        return size.clamp(1, 128);
+    }
     if item.imported.is_some() {
         let preferred = item.preferred_font(fallback);
         let width_limit =
@@ -341,10 +401,45 @@ pub fn item_font_size(item: &Item, text: &str, rect: Rect, fallback: i32) -> i32
     font_size(text, rect, fallback)
 }
 
-fn draw_items(context: &Context, theme: &Theme) -> Result<(), cairo::Error> {
+fn font_preview_spec(font: Option<&str>) -> (&'static str, FontSlant, FontWeight) {
+    let normalized = font.unwrap_or(MONITOR_FONT).to_ascii_lowercase();
+    let slant = if normalized.contains("italic") || normalized.contains("oblique") {
+        FontSlant::Italic
+    } else {
+        FontSlant::Normal
+    };
+    let weight = if normalized.contains("bold")
+        || normalized.contains("black")
+        || normalized.contains("heavy")
+    {
+        FontWeight::Bold
+    } else {
+        FontWeight::Normal
+    };
+    let family = if normalized.contains("serif") || normalized.contains("mincho") {
+        "serif"
+    } else if normalized.starts_with("roboto/")
+        || normalized.starts_with("geforce/")
+        || normalized.starts_with("racespace/")
+        || normalized.starts_with("glowsanssc")
+        || normalized.starts_with("sourcehansans")
+    {
+        "sans-serif"
+    } else {
+        "monospace"
+    };
+    (family, slant, weight)
+}
+
+fn select_item_font(context: &Context, font: Option<&str>) {
+    let (family, slant, weight) = font_preview_spec(font);
+    context.select_font_face(family, slant, weight);
+}
+
+fn draw_items(context: &Context, theme: &Theme, scenario: Scenario) -> Result<(), cairo::Error> {
     use Presentation::{Bar, History, Radial, Value};
-    context.select_font_face("monospace", FontSlant::Normal, FontWeight::Normal);
     for item in &theme.items {
+        select_item_font(context, item.font());
         match &item.content {
             Content::Label(text) => {
                 draw_text(
@@ -354,57 +449,63 @@ fn draw_items(context: &Context, theme: &Theme) -> Result<(), cairo::Error> {
                     item.color,
                     item_font_size(item, text, item.rect, 28),
                     item.alignment(),
+                    item.vertical_alignment(),
                 )?;
             }
             Content::Metric(metric, presentation) => {
                 let label = metric.label();
                 let rect = item.metric_label_rect();
-                if item.imported.is_none() {
+                if item.has_metric_label() && item.show_metric_label {
                     draw_text(
                         context,
                         label,
                         rect,
                         METRIC_LABEL,
                         font_size(label, rect, 14),
-                        TextAlign::Center,
+                        item.alignment(),
+                        item.vertical_alignment(),
                     )?;
                 }
                 let value = item.metric_value_rect(*presentation);
+                let fill = || match scenario {
+                    Scenario::Maximum => 1.0,
+                    _ => {
+                        item.fill_fraction(*metric, metric.simulated_value(scenario, *presentation))
+                    }
+                };
                 match presentation {
                     Value => draw_text(
                         context,
-                        metric.simulated_text(),
+                        metric.simulated_text(scenario),
                         value,
                         item.color,
                         item_font_size(item, metric.fitting_text(), value, 30),
                         item.alignment(),
+                        item.vertical_alignment(),
                     )?,
                     Bar => {
                         let mut filled = value;
-                        filled.size.width = (f64::from(value.size.width)
-                            * item.simulated_fill(*metric, *presentation))
-                        .floor() as i32;
+                        filled.size.width = (f64::from(value.size.width) * fill()).floor() as i32;
                         rectangle(context, filled);
                         set_color(context, item.color);
                         context.fill()?;
                     }
-                    History => draw_history(context, item, *metric, value)?,
+                    History => draw_history(context, item, value, fill())?,
                     Radial => {
-                        draw_radial(
-                            context,
-                            value,
-                            item.simulated_fill(*metric, *presentation),
-                            item.color,
-                        )?;
-                        let text_rect = radial_text_rect(value);
-                        draw_text(
-                            context,
-                            metric.simulated_text(),
-                            text_rect,
-                            item.color,
-                            item_font_size(item, metric.fitting_text(), text_rect, 23),
-                            TextAlign::Center,
-                        )?;
+                        let radial = item.radial_style();
+                        draw_radial(context, value, fill(), item.color, radial)?;
+                        if radial.show_text {
+                            let text_rect = radial_text_rect(value);
+                            draw_text(
+                                context,
+                                metric.simulated_text(scenario),
+                                text_rect,
+                                radial.font_color.unwrap_or(item.color),
+                                item_font_size(item, metric.fitting_text(), text_rect, 23),
+                                TextAlign::Center,
+                                VerticalAlign::Middle,
+                            )?;
+                        }
                     }
                 }
             }
@@ -416,8 +517,8 @@ fn draw_items(context: &Context, theme: &Theme) -> Result<(), cairo::Error> {
 fn draw_history(
     context: &Context,
     item: &Item,
-    metric: Metric,
     rect: Rect,
+    value: f64,
 ) -> Result<(), cairo::Error> {
     context.save()?;
     rectangle(context, rect);
@@ -435,7 +536,6 @@ fn draw_history(
         context.line_to(x + width, y + height + 0.5);
         context.stroke()?;
     }
-    let value = item.simulated_fill(metric, Presentation::History);
     set_color(context, item.color);
     context.set_line_width(f64::from(style.line_width));
     context.new_sub_path();
@@ -455,21 +555,54 @@ fn draw_radial(
     rect: Rect,
     fraction: f64,
     color: Color,
+    radial: RadialStyle,
 ) -> Result<(), cairo::Error> {
-    let start = f64::from(RADIAL_START).to_radians();
-    let span = f64::from((RADIAL_END - RADIAL_START).rem_euclid(360)).to_radians();
+    let start = f64::from(radial.angle_start).to_radians();
+    let delta = if radial.clockwise {
+        (radial.angle_end - radial.angle_start).rem_euclid(360)
+    } else {
+        (radial.angle_start - radial.angle_end).rem_euclid(360)
+    };
+    let span = if delta == 0 && radial.angle_start != radial.angle_end {
+        std::f64::consts::TAU
+    } else {
+        f64::from(delta).to_radians()
+    };
     let center = rect.center();
-    let width = f64::from(radial_width(rect));
+    let max_width = (rect.size.width / 2).max(1);
+    let width = f64::from(
+        radial
+            .width
+            .map_or_else(|| radial_width(rect), |w| w.clamp(1, max_width)),
+    );
     let radius = (f64::from(rect.size.width) - width) / 2.0;
     let (x, y) = (f64::from(center.x), f64::from(center.y));
     context.set_line_width(width);
-    set_color(context, METER_TRACK);
-    context.new_sub_path();
-    context.arc(x, y, radius, start, start + span);
-    context.stroke()?;
+    let stroke_arc = |context: &Context, end: f64| {
+        context.new_sub_path();
+        if radial.clockwise {
+            context.arc(x, y, radius, start, end);
+        } else {
+            context.arc_negative(x, y, radius, start, end);
+        }
+        context.stroke()
+    };
+    if let Some(track) = radial.bar_background {
+        set_color(context, track);
+        let full_end = if radial.clockwise {
+            start + span
+        } else {
+            start - span
+        };
+        stroke_arc(context, full_end)?;
+    }
     set_color(context, color);
-    context.arc(x, y, radius, start, start + span * fraction);
-    context.stroke()
+    let value_end = if radial.clockwise {
+        start + span * fraction
+    } else {
+        start - span * fraction
+    };
+    stroke_arc(context, value_end)
 }
 
 fn draw_text(
@@ -479,6 +612,7 @@ fn draw_text(
     color: Color,
     size: i32,
     alignment: TextAlign,
+    vertical: VerticalAlign,
 ) -> Result<(), cairo::Error> {
     context.save()?;
     rectangle(context, rect);
@@ -492,11 +626,14 @@ fn draw_text(
         TextAlign::Center => left + (width - extents.width()) / 2.0,
         TextAlign::Right => left + width - extents.width(),
     };
-    let y = f64::from(rect.position.y) + f64::from(rect.size.height) / 2.0;
-    context.move_to(
-        x - extents.x_bearing(),
-        y - extents.height() / 2.0 - extents.y_bearing(),
-    );
+    let top = f64::from(rect.position.y);
+    let height = f64::from(rect.size.height);
+    let y = match vertical {
+        VerticalAlign::Top => top - extents.y_bearing(),
+        VerticalAlign::Middle => top + (height - extents.height()) / 2.0 - extents.y_bearing(),
+        VerticalAlign::Bottom => top + height - extents.height() - extents.y_bearing(),
+    };
+    context.move_to(x - extents.x_bearing(), y);
     set_color(context, color);
     context.show_text(text)?;
     context.restore()
@@ -522,6 +659,63 @@ fn set_color(context: &Context, [red, green, blue]: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metric::Metric;
+
+    #[test]
+    fn preview_scenarios_fill_meters_without_editing_overlays() {
+        let mut theme = Theme::default();
+        let element = theme.place_metric(Metric::Cpu, Point { x: 100, y: 100 });
+        theme
+            .apply_presentation(element, Presentation::Bar)
+            .unwrap();
+        let item = theme.item(element).unwrap();
+        let value = item.metric_value_rect(Presentation::Bar);
+        let screen = theme.profile.size();
+        let viewport = Viewport {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            screen,
+        };
+        let render = |mode| {
+            let mut surface =
+                cairo::ImageSurface::create(cairo::Format::Rgb24, screen.width, screen.height)
+                    .unwrap();
+            {
+                let context = Context::new(&surface).unwrap();
+                draw_editor(&context, &theme, viewport, mode).unwrap();
+            }
+            let stride = surface.stride();
+            let data = surface.data().unwrap();
+            let pixel = |x, y| {
+                let index = (y * stride + x * 4) as usize;
+                u32::from_ne_bytes(data[index..index + 4].try_into().unwrap()) & 0x00ff_ffff
+            };
+            let y = value.center().y;
+            (
+                pixel(value.position.x + value.size.width / 4, y),
+                pixel(value.right() - value.size.width / 4, y),
+                pixel(item.rect.right() - 3, item.rect.bottom() - 3),
+            )
+        };
+        let idle = render(CanvasMode::Preview(Scenario::Idle));
+        let load = render(CanvasMode::Preview(Scenario::Load));
+        let max = render(CanvasMode::Preview(Scenario::Maximum));
+        let selected = [element];
+        let issues = HashSet::from([element]);
+        let edit = render(CanvasMode::Editing {
+            selected: &selected,
+            guides: Guides::default(),
+            issues: &issues,
+            outlines: false,
+        });
+        assert_eq!(idle.0, idle.1);
+        assert_ne!(load.0, idle.0);
+        assert_eq!(load.1, idle.1);
+        assert_eq!(max.0, max.1);
+        assert_eq!(max.1, load.0);
+        assert_ne!(edit.2, load.2);
+    }
 
     #[test]
     fn panning_preserves_scale_and_stays_within_the_zoomed_screen() {
@@ -548,6 +742,147 @@ mod tests {
         assert!(
             (at_edge.y + f64::from(screen.height) * at_edge.scale - f64::from(area.height)).abs()
                 < 1e-8
+        );
+    }
+
+    #[test]
+    fn group_handle_stays_inside_screen_at_bottom_right_edge() {
+        let screen = Size::new(320, 480);
+        let viewport = Viewport {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            screen,
+        };
+        let bounds = Rect::new(120, 280, 200, 200);
+        let handle = viewport.group_handle(bounds);
+        assert!(handle.right() <= screen.width);
+        assert!(handle.bottom() <= screen.height);
+        assert!(handle.position.x >= 0 && handle.position.y >= 0);
+    }
+
+    #[test]
+    fn draw_radial_supports_counterclockwise_and_hidden_track_and_text() {
+        let rect = Rect::new(0, 0, 80, 80);
+        let render = |radial| {
+            let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, 80, 80).unwrap();
+            {
+                let context = Context::new(&surface).unwrap();
+                set_color(&context, [0, 0, 0]);
+                context.paint().unwrap();
+                draw_radial(&context, rect, 0.5, [255, 0, 0], radial).unwrap();
+            }
+            let stride = surface.stride();
+            let data = surface.data().unwrap();
+            let pixel = |x: i32, y: i32| {
+                let idx = (y * stride + x * 4) as usize;
+                u32::from_ne_bytes(data[idx..idx + 4].try_into().unwrap()) & 0x00ff_ffff
+            };
+            // Top-left (30, 6) vs bottom-left (30, 74) on an arc starting at 180°.
+            (pixel(30, 6), pixel(30, 74))
+        };
+
+        let ccw_no_track = RadialStyle {
+            width: Some(8),
+            angle_start: 180,
+            angle_end: 0,
+            angle_sep: 0,
+            clockwise: false,
+            bar_background: None,
+            show_text: false,
+            font_color: None,
+        };
+        // Counterclockwise from 180° (left) to 0° (right) goes through 90° (bottom).
+        let (top, bottom) = render(ccw_no_track);
+        assert_eq!(top, 0);
+        assert_eq!(bottom, 0x00ff_0000);
+
+        let cw_with_track = RadialStyle {
+            clockwise: true,
+            bar_background: Some([0, 0, 255]),
+            ..ccw_no_track
+        };
+        // Clockwise from 180° to 0° goes through 270° (top), bottom stays empty.
+        let (top, bottom) = render(cw_with_track);
+        assert_ne!(top, 0);
+        assert_eq!(bottom, 0);
+    }
+
+    #[test]
+    fn editing_outlines_flag_draws_and_hides_unselected_object_borders() {
+        let mut theme = Theme::default();
+        let label = theme.place_label("Test".into(), Point { x: 80, y: 60 });
+        let rect = theme.rect(label).unwrap();
+        let screen = theme.profile.size();
+        let viewport = Viewport {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            screen,
+        };
+        let render = |mode| {
+            let mut surface =
+                cairo::ImageSurface::create(cairo::Format::Rgb24, screen.width, screen.height)
+                    .unwrap();
+            {
+                let context = Context::new(&surface).unwrap();
+                draw_editor(&context, &theme, viewport, mode).unwrap();
+            }
+            let stride = surface.stride();
+            let data = surface.data().unwrap();
+            let index = (rect.position.y * stride + (rect.position.x + 1) * 4) as usize;
+            u32::from_ne_bytes(data[index..index + 4].try_into().unwrap()) & 0x00ff_ffff
+        };
+        let empty = HashSet::new();
+        let hidden = render(CanvasMode::Editing {
+            selected: &[],
+            guides: Guides::default(),
+            issues: &empty,
+            outlines: false,
+        });
+        let preview = render(CanvasMode::Preview(Scenario::Load));
+        let shown = render(CanvasMode::Editing {
+            selected: &[],
+            guides: Guides::default(),
+            issues: &empty,
+            outlines: true,
+        });
+        assert_eq!(hidden, 0x0010_1723);
+        assert_eq!(preview, 0x0010_1723);
+        assert_ne!(shown, 0x0010_1723);
+    }
+
+    #[test]
+    fn font_preview_spec_and_explicit_size_override_auto_fit() {
+        assert_eq!(
+            font_preview_spec(None),
+            ("monospace", FontSlant::Normal, FontWeight::Normal)
+        );
+        assert_eq!(
+            font_preview_spec(Some("roboto/Roboto-BoldItalic.ttf")),
+            ("sans-serif", FontSlant::Italic, FontWeight::Bold)
+        );
+        assert_eq!(
+            font_preview_spec(Some("geforce/GeForce-Bold.ttf")),
+            ("sans-serif", FontSlant::Normal, FontWeight::Bold)
+        );
+        assert_eq!(
+            font_preview_spec(Some("jetbrains-mono/JetBrainsMono-Italic.ttf")),
+            ("monospace", FontSlant::Italic, FontWeight::Normal)
+        );
+        assert_eq!(
+            font_preview_spec(Some("misaki/misaki_mincho.ttf")),
+            ("serif", FontSlant::Normal, FontWeight::Normal)
+        );
+
+        let mut theme = Theme::default();
+        let label = theme.place_label("Hello".into(), Point { x: 100, y: 100 });
+        let auto = item_font_size(theme.item(label).unwrap(), "Hello", theme.rect(label).unwrap(), 28);
+        assert_ne!(auto, 42);
+        theme.set_font_size(label, Some(42)).unwrap();
+        assert_eq!(
+            item_font_size(theme.item(label).unwrap(), "Hello", theme.rect(label).unwrap(), 28),
+            42
         );
     }
 }

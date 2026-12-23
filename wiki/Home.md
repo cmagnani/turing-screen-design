@@ -1,6 +1,6 @@
 # Turing Screen Design
 
-Turing Screen Design is a standalone editor for designing [Turing Smart Screen Python](https://github.com/mathoudebine/turing-smart-screen-python) themes on Linux. Drag images, labels, and metric blocks onto the canvas, then export a theme for the monitor.
+Turing Screen Design is a standalone editor for designing [Turing Smart Screen Python](https://github.com/mathoudebine/turing-smart-screen-python) themes on Linux. Design layouts with a tabbed ribbon, customize fonts, sizes, anchors, and colors in the inspector, preview simulated scenarios, run live theme checks, and export re-editable themes for the monitor.
 
 ## English
 

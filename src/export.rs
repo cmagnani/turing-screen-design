@@ -1,7 +1,8 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use cairo::{Context, Format, ImageSurface};
@@ -9,35 +10,78 @@ use gtk::gio;
 use gtk::prelude::*;
 
 use crate::i18n::tr;
-use crate::render::{METER_TRACK, METRIC_LABEL, MONITOR_FONT, draw_backdrop, item_font_size};
+use crate::project::{Project, sha256};
+use crate::render::{METRIC_LABEL, MONITOR_FONT, draw_backdrop, item_font_size};
 use crate::theme::{
-    Color, Content, Item, Metric, Presentation, RADIAL_END, RADIAL_START, Rect, TextAlign, Theme,
-    radial_text_rect, radial_width,
+    Color, Content, Element, Item, Metric, Presentation, Rect, TextAlign, Theme, VerticalAlign,
+    radial_text_rect, radial_width, text_anchor,
 };
 
 const BACKGROUND: &str = "background.png";
+const EDITABLE_PROJECT: &str = "theme.turing-project";
+const PROJECT_COMMENT: &str = "# Turing Screen Design editable export: ";
 
-pub fn export(theme: &Theme, destination: &Path) -> io::Result<PathBuf> {
+#[derive(PartialEq, Eq)]
+pub struct Issue {
+    pub message: String,
+    pub elements: Vec<Element>,
+}
+
+pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
+    let mut issues: Vec<Issue> = Vec::new();
     if theme.is_empty() {
-        return Err(io::Error::other(tr!(EmptyExport)));
+        issues.push(Issue {
+            message: tr!(EmptyExport).into(),
+            elements: Vec::new(),
+        });
     }
-    let mut slots = HashSet::new();
+
+    let mut slots = HashMap::new();
     for item in &theme.items {
-        if let Content::Metric(metric, presentation) = item.content
-            && !slots.insert((metric.path(), metric.key(presentation)))
-        {
-            return Err(io::Error::other(tr!(
-                DuplicateExportMetric,
-                item = item.name()
-            )));
+        let Content::Metric(metric, presentation) = item.content else {
+            continue;
+        };
+        let (first, issue_index) = slots
+            .entry((metric.path(), metric.key(presentation)))
+            .or_insert((item.element(), None));
+        if *first != item.element() {
+            let index = *issue_index.get_or_insert_with(|| {
+                issues.push(Issue {
+                    message: tr!(DuplicateExportMetric, item = item.name()),
+                    elements: vec![*first],
+                });
+                issues.len() - 1
+            });
+            issues[index].elements.push(item.element());
         }
     }
-    if let Some((first, second)) = theme.overlap() {
-        return Err(io::Error::other(tr!(
-            OverlappingItems,
-            first = first.name(),
-            second = second.name()
-        )));
+    for item in &theme.items {
+        if !theme.profile.is_visible(item.rect) {
+            issues.push(Issue {
+                message: tr!(ItemOutsideVisibleArea, item = item.name()),
+                elements: vec![item.element()],
+            });
+        }
+    }
+    issues
+        .into_iter()
+        .chain(theme.overlaps().map(|(first, second)| Issue {
+            message: tr!(
+                OverlappingItems,
+                first = first.name(),
+                second = second.name()
+            ),
+            elements: vec![first.element(), second.element()],
+        }))
+}
+
+pub fn export(
+    theme: &Theme,
+    destination: &Path,
+    project_name: Option<&str>,
+) -> io::Result<PathBuf> {
+    if let Some(issue) = issues(theme).next() {
+        return Err(io::Error::other(issue.message));
     }
 
     let staging = tempfile::Builder::new()
@@ -48,28 +92,149 @@ pub fn export(theme: &Theme, destination: &Path) -> io::Result<PathBuf> {
         .map_err(io::Error::other)?;
     let context = Context::new(&surface).map_err(io::Error::other)?;
     draw_backdrop(&context, theme).map_err(io::Error::other)?;
+    let mut background = Vec::new();
     surface
-        .write_to_png(&mut File::create(staging.path().join(BACKGROUND))?)
+        .write_to_png(&mut background)
         .map_err(io::Error::other)?;
-    fs::write(staging.path().join("theme.yaml"), yaml(theme))?;
+    let mut snapshot_project = Project::imported(theme.clone());
+    if let Some(name) = valid_export_name(project_name) {
+        snapshot_project.set_name(Some(name.to_owned()));
+    }
+    let snapshot = snapshot_project.encode()?;
+    let mut yaml = yaml(theme);
+    let yaml_checksum = sha256(yaml.as_bytes());
+    writeln!(
+        yaml,
+        "{PROJECT_COMMENT}{yaml_checksum} {} {}",
+        sha256(&background),
+        sha256(snapshot.as_bytes())
+    )
+    .expect("writing to String");
+    fs::write(staging.path().join(BACKGROUND), background)?;
+    fs::write(staging.path().join(EDITABLE_PROJECT), snapshot.as_bytes())?;
+    fs::write(staging.path().join("theme.yaml"), yaml)?;
 
-    let basename = staging
-        .path()
+    move_export_dir(staging.path(), destination, project_name)
+}
+
+fn valid_export_name(name: Option<&str>) -> Option<&str> {
+    let trimmed = name?.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > 100
+        || trimmed.starts_with('.')
+        || trimmed
+            .chars()
+            .any(|ch| matches!(ch, '/' | '\\') || ch.is_control())
+    {
+        return None;
+    }
+    Some(trimmed)
+}
+
+fn move_export_dir(
+    staging: &Path,
+    destination: &Path,
+    project_name: Option<&str>,
+) -> io::Result<PathBuf> {
+    let fallback_name = staging
         .file_name()
-        .expect("temporary directory name");
-    let theme_dir = destination.join(basename.to_string_lossy().trim_start_matches('.'));
-    gio::File::for_path(staging.path())
-        .move_(
+        .expect("temporary directory name")
+        .to_string_lossy()
+        .trim_start_matches('.')
+        .to_owned();
+    let Some(base) = valid_export_name(project_name) else {
+        let theme_dir = destination.join(fallback_name);
+        gio::File::for_path(staging)
+            .move_(
+                &gio::File::for_path(&theme_dir),
+                gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE,
+                gio::Cancellable::NONE,
+                None,
+            )
+            .map_err(io::Error::other)?;
+        return Ok(theme_dir);
+    };
+
+    let suffix = fallback_name
+        .strip_prefix("turing-design-")
+        .unwrap_or(&fallback_name);
+    let candidates = std::iter::once(base.to_owned())
+        .chain((2..=999).map(|n| format!("{base}-{n}")))
+        .chain(std::iter::once(format!("{base}-{suffix}")));
+
+    for candidate in candidates {
+        let theme_dir = destination.join(candidate);
+        if fs::symlink_metadata(&theme_dir).is_ok() {
+            continue;
+        }
+        match gio::File::for_path(staging).move_(
             &gio::File::for_path(&theme_dir),
             gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE,
             gio::Cancellable::NONE,
             None,
-        )
-        .map_err(io::Error::other)?;
-    Ok(theme_dir)
+        ) {
+            Ok(()) => return Ok(theme_dir),
+            Err(error) if error.matches(gio::IOErrorEnum::Exists) => continue,
+            Err(error) => return Err(io::Error::other(error)),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "Could not choose a unique export directory name",
+    ))
 }
 
-fn yaml(theme: &Theme) -> String {
+pub fn is_exported_project(path: &Path) -> bool {
+    if path.file_name() != Some(OsStr::new(EDITABLE_PROJECT)) {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let manifest = parent.join("theme.yaml");
+    if !fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+    const MAX_YAML_BYTES: u64 = 2 * 1024 * 1024;
+    let mut source = String::new();
+    File::open(&manifest)
+        .and_then(|file| file.take(MAX_YAML_BYTES + 1).read_to_string(&mut source))
+        .is_ok()
+        && source.len() as u64 <= MAX_YAML_BYTES
+        && source.contains(PROJECT_COMMENT)
+}
+
+pub fn restore_editable_project(source: &str, directory: &Path) -> Option<Project> {
+    let (yaml, comment) = source.rsplit_once(PROJECT_COMMENT)?;
+    let mut checksums = comment.split_ascii_whitespace();
+    let (yaml_checksum, image_checksum, project_checksum) =
+        (checksums.next()?, checksums.next()?, checksums.next()?);
+    if checksums.next().is_some() || sha256(yaml.as_bytes()) != yaml_checksum {
+        return None;
+    }
+    let image = directory.join(BACKGROUND);
+    let project = directory.join(EDITABLE_PROJECT);
+    if ![&image, &project]
+        .iter()
+        .all(|asset| fs::symlink_metadata(asset).is_ok_and(|metadata| metadata.is_file()))
+    {
+        return None;
+    }
+    // Larger than any RGB PNG produced at the supported screen resolutions.
+    const MAX_IMAGE: u64 = 16 * 1024 * 1024;
+    let mut background = Vec::new();
+    File::open(image)
+        .ok()?
+        .take(MAX_IMAGE + 1)
+        .read_to_end(&mut background)
+        .ok()?;
+    if background.len() as u64 > MAX_IMAGE || sha256(&background) != image_checksum {
+        return None;
+    }
+    Project::open_with_checksum(&project, Some(project_checksum)).ok()
+}
+
+pub(crate) fn yaml(theme: &Theme) -> String {
     let profile = theme.profile;
     let size = profile.size();
     let mut yaml = format!(
@@ -85,17 +250,22 @@ fn yaml(theme: &Theme) -> String {
 
     let mut has_text = false;
     for (index, item) in theme.items.iter().enumerate() {
-        let (text, rect, color, max_font) = match &item.content {
+        let (text, rect, color, max_font, font) = match &item.content {
             Content::Label(text) => (
                 text.as_str(),
                 item.rect,
                 item.color,
                 item.preferred_font(28),
+                item.font().unwrap_or(MONITOR_FONT),
             ),
-            Content::Metric(..) if item.imported.is_some() => continue,
-            Content::Metric(metric, _) => {
-                (metric.label(), item.metric_label_rect(), METRIC_LABEL, 14)
-            }
+            Content::Metric(..) if !item.has_metric_label() || !item.show_metric_label => continue,
+            Content::Metric(metric, _) => (
+                metric.label(),
+                item.metric_label_rect(),
+                METRIC_LABEL,
+                14,
+                item.font().unwrap_or(MONITOR_FONT),
+            ),
         };
         if !has_text {
             yaml.push_str("static_text:\n");
@@ -107,9 +277,11 @@ fn yaml(theme: &Theme) -> String {
         text_options(
             &mut yaml,
             "    ",
+            font,
             item_font_size(item, text, rect, max_font),
             color,
             item.alignment(),
+            item.vertical_alignment(),
         );
     }
     if theme
@@ -195,7 +367,7 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
     match presentation {
         Presentation::Value => {
             geometry(yaml, "        ", rect);
-            yaml.push_str("        SHOW_UNIT: true\n");
+            writeln!(yaml, "        SHOW_UNIT: {}", item.show_unit()).expect("writing to String");
             let format = match metric {
                 Metric::Date => Some(item.format().unwrap_or("medium")),
                 Metric::Time => Some(item.format().unwrap_or("HH:mm:ss")),
@@ -208,9 +380,11 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
             text_options(
                 yaml,
                 "        ",
+                item.font().unwrap_or(MONITOR_FONT),
                 item_font_size(item, metric.fitting_text(), rect, 30),
                 item.color,
                 item.alignment(),
+                item.vertical_alignment(),
             );
         }
         Presentation::Bar => {
@@ -226,17 +400,23 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
             let [r, g, b] = item.color;
             let [ar, ag, ab] = options.axis_color.unwrap_or(item.color);
             writeln!(yaml,
-                "        MIN_VALUE: {min}\n        MAX_VALUE: {max}\n        HISTORY_SIZE: {}\n        AUTOSCALE: {}\n        LINE_COLOR: \"{r}, {g}, {b}\"\n        LINE_WIDTH: {}\n        AXIS: {}\n        AXIS_COLOR: \"{ar}, {ag}, {ab}\"\n        AXIS_FONT_SIZE: {}\n        BACKGROUND_IMAGE: {BACKGROUND}",
+                "        MIN_VALUE: {min}\n        MAX_VALUE: {max}\n        HISTORY_SIZE: {}\n        AUTOSCALE: {}\n        LINE_COLOR: \"{r}, {g}, {b}\"\n        LINE_WIDTH: {}\n        AXIS: {}\n        AXIS_COLOR: \"{ar}, {ag}, {ab}\"\n        AXIS_FONT_SIZE: {}",
                 options.length, options.autoscale, options.line_width, options.axis_color.is_some(), options.axis_font_size,
             ).expect("writing to String");
+            if let Some(axis_font) = item.axis_font() {
+                writeln!(yaml, "        AXIS_FONT: {axis_font}").expect("writing to String");
+            }
+            writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
         }
 
         Presentation::Radial => {
             let center = rect.center();
             let radius = rect.size.width / 2;
-            let width = radial_width(rect);
+            let radial = item.radial_style();
+            let width = radial
+                .width
+                .map_or_else(|| radial_width(rect), |w| w.clamp(1, radius.max(1)));
             let font = item_font_size(item, metric.fitting_text(), radial_text_rect(rect), 23);
-            let [r, g, b] = METER_TRACK;
             writeln!(
                 yaml,
                 "        X: {}\n        Y: {}\n        RADIUS: {radius}\n        WIDTH: {width}",
@@ -244,13 +424,35 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
             )
             .expect("writing to String");
             meter_options(yaml, item.range(metric), item.color);
-            writeln!(yaml,
-                "        ANGLE_START: {RADIAL_START}\n        ANGLE_END: {RADIAL_END}\n        ANGLE_SEP: 0\n        CLOCKWISE: true\n        DRAW_BAR_BACKGROUND: true\n        BAR_BACKGROUND_COLOR: \"{r}, {g}, {b}\"\n        SHOW_TEXT: true\n        SHOW_UNIT: true"
-            ).expect("writing to String");
-            let [r, g, b] = item.color;
-            writeln!(yaml,
-                "        FONT: {MONITOR_FONT}\n        FONT_SIZE: {font}\n        FONT_COLOR: \"{r}, {g}, {b}\"\n        BACKGROUND_IMAGE: {BACKGROUND}"
-            ).expect("writing to String");
+            writeln!(
+                yaml,
+                "        ANGLE_START: {}\n        ANGLE_END: {}\n        ANGLE_SEP: {}\n        CLOCKWISE: {}",
+                radial.angle_start, radial.angle_end, radial.angle_sep, radial.clockwise
+            )
+            .expect("writing to String");
+            if let Some([r, g, b]) = radial.bar_background {
+                writeln!(
+                    yaml,
+                    "        DRAW_BAR_BACKGROUND: true\n        BAR_BACKGROUND_COLOR: \"{r}, {g}, {b}\""
+                )
+                .expect("writing to String");
+            } else {
+                yaml.push_str("        DRAW_BAR_BACKGROUND: false\n");
+            }
+            writeln!(
+                yaml,
+                "        SHOW_TEXT: {}\n        SHOW_UNIT: {}",
+                radial.show_text,
+                item.show_unit()
+            )
+            .expect("writing to String");
+            let [r, g, b] = radial.font_color.unwrap_or(item.color);
+            let font_name = item.font().unwrap_or(MONITOR_FONT);
+            writeln!(
+                yaml,
+                "        FONT: {font_name}\n        FONT_SIZE: {font}\n        FONT_COLOR: \"{r}, {g}, {b}\"\n        BACKGROUND_IMAGE: {BACKGROUND}"
+            )
+            .expect("writing to String");
         }
     }
 }
@@ -275,15 +477,17 @@ fn geometry(yaml: &mut String, indent: &str, rect: Rect) {
 fn text_options(
     yaml: &mut String,
     indent: &str,
+    font: &str,
     size: i32,
     [r, g, b]: Color,
     alignment: TextAlign,
+    vertical: VerticalAlign,
 ) {
     let name = alignment.name();
-    let anchor = alignment.anchor();
+    let anchor = text_anchor(alignment, vertical);
     writeln!(
         yaml,
-        "{indent}FONT: {MONITOR_FONT}\n{indent}FONT_SIZE: {size}\n{indent}FONT_COLOR: \"{r}, {g}, {b}\"\n{indent}BACKGROUND_IMAGE: {BACKGROUND}\n{indent}ALIGN: {name}\n{indent}ANCHOR: {anchor}"
+        "{indent}FONT: {font}\n{indent}FONT_SIZE: {size}\n{indent}FONT_COLOR: \"{r}, {g}, {b}\"\n{indent}BACKGROUND_IMAGE: {BACKGROUND}\n{indent}ALIGN: {name}\n{indent}ANCHOR: {anchor}"
     ).expect("writing to String");
 }
 
@@ -331,7 +535,7 @@ mod tests {
                         y: height / 2,
                     },
                 );
-                let exported = export(&theme, directory.path()).unwrap();
+                let exported = export(&theme, directory.path(), None).unwrap();
                 let yaml = fs::read_to_string(exported.join("theme.yaml")).unwrap();
                 assert!(yaml.contains(&format!("DISPLAY_SIZE: '{diagonal}\"'")));
                 assert!(yaml.contains(&format!("DISPLAY_ORIENTATION: {orientation}")));
@@ -399,7 +603,7 @@ mod tests {
         let original = theme.place_metric(Metric::Cpu, Point { x: 80, y: 80 });
         let duplicate = theme.duplicate_selection(&[original]).unwrap()[0];
         theme.move_group(&theme.element_rects(&[duplicate]), Point { x: 150, y: 0 });
-        let error = export(&theme, directory.path()).unwrap_err();
+        let error = export(&theme, directory.path(), None).unwrap_err();
         assert_eq!(
             error.to_string(),
             tr!(DuplicateExportMetric, item = theme.items[0].name())
@@ -409,10 +613,108 @@ mod tests {
         theme
             .apply_presentation(duplicate, Presentation::Bar)
             .unwrap();
-        let exported = export(&theme, directory.path()).unwrap();
+        let exported = export(&theme, directory.path(), None).unwrap();
         let yaml = fs::read_to_string(exported.join("theme.yaml")).unwrap();
         assert_eq!(yaml.matches("      TEXT:\n").count(), 1);
         assert_eq!(yaml.matches("      GRAPH:\n").count(), 1);
+    }
+
+    #[test]
+    fn checks_report_every_conflict_and_group_all_copies_of_a_metric() {
+        let mut theme = Theme::default();
+        assert!(issues(&theme).next().unwrap().elements.is_empty());
+
+        let cpu = theme.place_metric(Metric::Cpu, Point { x: 80, y: 80 });
+        let first = theme.duplicate_selection(&[cpu]).unwrap()[0];
+        let second = theme.duplicate_selection(&[cpu]).unwrap()[0];
+        let conflicts: Vec<_> = issues(&theme).map(|issue| issue.elements).collect();
+        assert_eq!(
+            conflicts,
+            [
+                vec![cpu, first, second],
+                vec![cpu, first],
+                vec![cpu, second],
+                vec![first, second]
+            ]
+        );
+
+        theme.remove(first);
+        theme.apply_presentation(second, Presentation::Bar).unwrap();
+        assert_eq!(
+            issues(&theme)
+                .map(|issue| issue.elements)
+                .collect::<Vec<_>>(),
+            [vec![cpu, second]]
+        );
+        theme.remove(second);
+        assert!(issues(&theme).next().is_none());
+    }
+
+    #[test]
+    fn reimport_keeps_cards_editable_and_the_original_wallpaper_intact() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut theme = Theme::default();
+        theme.change_profile(Profile::from_display("3.5", "landscape").unwrap());
+        let wallpaper = Pixbuf::new(Colorspace::Rgb, false, 8, 500, 320).unwrap();
+        wallpaper.fill(0x875429ff);
+        let background_rect = Rect::new(-10, 0, 500, 320);
+        theme.background = Some(Background::new(wallpaper, background_rect));
+        let fan = theme.place_metric(Metric::GpuFan, Point { x: 110, y: 80 });
+        theme.apply_presentation(fan, Presentation::Radial).unwrap();
+        let cpu = theme.place_metric(Metric::Cpu, Point { x: 360, y: 260 });
+        let item = theme.item_mut(cpu).unwrap();
+        item.show_metric_label = false;
+        item.show_background = false;
+
+        let fan_rect = theme.rect(fan).unwrap();
+        let point = Point {
+            x: fan_rect.position.x + 3,
+            y: fan_rect.position.y + 3,
+        };
+        let pixel = |exported: &Path, point: Point| {
+            let file = File::open(exported.join(BACKGROUND)).unwrap();
+            let mut reader = png::Decoder::new(BufReader::new(file)).read_info().unwrap();
+            let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+            let image = reader.next_frame(&mut bytes).unwrap();
+            assert_eq!(image.color_type, png::ColorType::Rgb);
+            let offset = point.y as usize * image.line_size + point.x as usize * 3;
+            <[u8; 3]>::try_from(&bytes[offset..offset + 3]).unwrap()
+        };
+        let exported = export(&theme, directory.path(), None).unwrap();
+        assert_eq!(pixel(&exported, point), [22, 33, 50]);
+
+        let mut restored = crate::theme_import::load(&exported).unwrap().theme;
+        assert_eq!(restored.background.as_ref().unwrap().rect, background_rect);
+        assert_eq!(restored.items.len(), 2);
+        assert!(!restored.items[1].show_metric_label && !restored.items[1].show_background);
+        assert_eq!(
+            restored.items[1].metric_value_rect(Presentation::Value),
+            restored.items[1].rect
+        );
+        let fan = restored.items[0].element();
+        let mut moved = fan_rect;
+        moved.position.x += 120;
+        restored.move_element(fan, moved);
+        let reexported = export(&restored, directory.path(), None).unwrap();
+        let new_point = Point {
+            x: point.x + 120,
+            y: point.y,
+        };
+        assert_eq!(pixel(&reexported, point), [0x87, 0x54, 0x29]);
+        assert_eq!(pixel(&reexported, new_point), [22, 33, 50]);
+
+        restored.item_mut(fan).unwrap().show_background = false;
+        let transparent = export(&restored, directory.path(), None).unwrap();
+        assert_eq!(pixel(&transparent, new_point), [0x87, 0x54, 0x29]);
+        let yaml_path = exported.join("theme.yaml");
+        let yaml = fs::read_to_string(&yaml_path).unwrap();
+        let edited_yaml = format!("# Edited outside the designer\n{yaml}");
+        assert!(restore_editable_project(&edited_yaml, &exported).is_none());
+        fs::write(&yaml_path, edited_yaml).unwrap();
+        fs::remove_file(exported.join(BACKGROUND)).unwrap();
+        let edited = crate::theme_import::load(&exported).unwrap().theme;
+        assert!(!edited.items.is_empty());
+        assert!(edited.items.iter().all(|item| item.imported.is_some()));
     }
 
     #[test]
@@ -433,5 +735,193 @@ mod tests {
         assert!(yaml.contains("      TEXT:\n        SHOW: true"));
         assert!(yaml.contains("    VIRTUAL:\n      PERCENT_TEXT:\n        SHOW: true"));
         assert!(yaml.contains("    TEXT: 'L''écran: Ω'"));
+    }
+
+    #[test]
+    fn opening_exported_theme_project_detaches_location_and_preserves_editable_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let projects_dir = tempfile::tempdir().unwrap();
+        let mut theme = Theme::default();
+        theme.place_label("Original".into(), Point { x: 100, y: 100 });
+        let exported = export(&theme, directory.path(), None).unwrap();
+        let snapshot = exported.join(EDITABLE_PROJECT);
+        assert!(is_exported_project(&snapshot));
+        let original_yaml = fs::read_to_string(exported.join("theme.yaml")).unwrap();
+
+        let mut opened = Project::open(&snapshot).unwrap();
+        assert!(opened.path().is_none());
+        opened.change(|theme| {
+            let item = theme.items[0].element();
+            theme.set_label_text(item, "Edited").unwrap();
+        });
+        let saved = opened.save(projects_dir.path()).unwrap().unwrap();
+        assert!(saved.path.starts_with(projects_dir.path()));
+
+        assert_eq!(
+            fs::read_to_string(exported.join("theme.yaml")).unwrap(),
+            original_yaml
+        );
+        let restored = restore_editable_project(&original_yaml, &exported)
+            .unwrap()
+            .theme;
+        assert_eq!(restored.items[0].name(), "Original");
+        assert!(restored.items[0].imported.is_none());
+    }
+
+    #[test]
+    fn export_checks_reject_items_outside_visible_area_on_9_2_and_circular_screens() {
+        let mut theme = Theme::default();
+        theme.change_profile(Profile::from_display("9.2", "landscape").unwrap());
+        let hidden = theme.place_label("Hidden".into(), Point { x: 200, y: 460 });
+        assert_eq!(
+            issues(&theme).map(|issue| issue.elements).collect::<Vec<_>>(),
+            vec![vec![hidden]]
+        );
+        theme.move_element(hidden, Rect::new(150, 400, 100, 40));
+        assert!(issues(&theme).next().is_none());
+
+        let mut round = Theme::default();
+        round.change_profile(Profile::from_display("2.1", "portrait").unwrap());
+        let corner = round.place_label("Corner".into(), Point { x: 20, y: 20 });
+        assert_eq!(
+            issues(&round).map(|issue| issue.elements).collect::<Vec<_>>(),
+            vec![vec![corner]]
+        );
+    }
+
+    #[test]
+    fn exports_and_round_trips_gpu_memory_used_as_text_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut theme = Theme::default();
+        theme.change_profile(Profile::from_display("5", "landscape").unwrap());
+        let vram = theme.place_metric(Metric::GpuMemoryUsed, Point { x: 160, y: 120 });
+        theme.place_metric(Metric::Gpu, Point { x: 420, y: 120 });
+
+        assert!(theme.apply_presentation(vram, Presentation::Bar).is_err());
+        assert!(theme.apply_presentation(vram, Presentation::Radial).is_err());
+        assert!(
+            theme
+                .apply_presentation(vram, Presentation::History)
+                .is_err()
+        );
+
+        let yaml = yaml(&theme);
+        assert_eq!(yaml.matches("  GPU:\n").count(), 1);
+        let gpu = yaml.split_once("  GPU:\n").unwrap().1;
+        assert!(gpu.starts_with("    INTERVAL: 1\n"));
+        assert!(gpu.contains("    MEMORY_USED:\n      TEXT:\n        SHOW: true"));
+
+        let mut project = Project::imported(theme);
+        let saved = project.save(directory.path()).unwrap().unwrap();
+        let reopened = Project::open(&saved.path).unwrap();
+        assert!(reopened.theme.items.iter().any(|item| {
+            item.content == Content::Metric(Metric::GpuMemoryUsed, Presentation::Value)
+        }));
+    }
+
+    #[test]
+    fn exports_using_project_name_and_avoids_overwriting_existing_folder() {
+        let destination = tempfile::tempdir().unwrap();
+        let mut theme = Theme::default();
+        theme.place_label("Atelier".into(), Point { x: 100, y: 120 });
+
+        let first = export(&theme, destination.path(), Some("Mon tableau")).unwrap();
+        assert_eq!(first, destination.path().join("Mon tableau"));
+        assert!(first.join("theme.yaml").is_file());
+        assert!(first.join(BACKGROUND).is_file());
+        assert!(first.join(EDITABLE_PROJECT).is_file());
+        assert!(
+            fs::read_to_string(first.join(EDITABLE_PROJECT))
+                .unwrap()
+                .contains("Nom=Mon tableau")
+        );
+        let reimported = crate::theme_import::load(&first).unwrap();
+        assert_eq!(reimported.name.as_deref(), Some("Mon tableau"));
+
+        let second = export(&theme, destination.path(), Some("Mon tableau")).unwrap();
+        assert_eq!(second, destination.path().join("Mon tableau-2"));
+        assert!(first.join("theme.yaml").is_file());
+        assert!(second.join("theme.yaml").is_file());
+
+        for bad in [None, Some(""), Some("../bad"), Some(".hidden")] {
+            let exported = export(&theme, destination.path(), bad).unwrap();
+            let dir_name = exported.file_name().unwrap().to_string_lossy();
+            assert!(
+                dir_name.starts_with("turing-design-"),
+                "expected fallback name for {bad:?}, got {dir_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn exports_custom_font_and_explicit_size_for_native_label_and_metric() {
+        let mut theme = Theme::default();
+        let label = theme.place_label("Titre".into(), Point { x: 120, y: 80 });
+        theme.set_font(label, Some("roboto/Roboto-Bold.ttf")).unwrap();
+        theme.set_font_size(label, Some(24)).unwrap();
+        let cpu = theme.place_metric(Metric::Cpu, Point { x: 160, y: 200 });
+        theme.set_font(cpu, Some("roboto/Roboto-Bold.ttf")).unwrap();
+        theme.set_font_size(cpu, Some(24)).unwrap();
+
+        let out = yaml(&theme);
+        assert_eq!(out.matches("FONT: roboto/Roboto-Bold.ttf").count(), 3);
+        assert!(out.contains("LABEL_0:\n    TEXT: 'Titre'"));
+        let label_block = out.split_once("LABEL_0:").unwrap().1.split_once("LABEL_1:").unwrap().0;
+        assert!(label_block.contains("FONT_SIZE: 24"));
+        let cpu_block = out.split_once("  CPU:").unwrap().1;
+        assert!(cpu_block.contains("FONT_SIZE: 24"));
+    }
+
+    #[test]
+    fn exports_horizontal_and_vertical_text_anchors() {
+        let mut theme = Theme::default();
+        let label = theme.place_label("TopLeft".into(), Point { x: 100, y: 80 });
+        theme.set_alignment(label, TextAlign::Left).unwrap();
+        theme
+            .set_vertical_alignment(label, VerticalAlign::Top)
+            .unwrap();
+        let cpu = theme.place_metric(Metric::Cpu, Point { x: 160, y: 200 });
+        theme.set_alignment(cpu, TextAlign::Right).unwrap();
+        theme
+            .set_vertical_alignment(cpu, VerticalAlign::Bottom)
+            .unwrap();
+        let ram = theme.place_metric(Metric::Ram, Point { x: 160, y: 280 });
+        theme.apply_presentation(ram, Presentation::Bar).unwrap();
+        theme.set_alignment(ram, TextAlign::Left).unwrap();
+        theme
+            .set_vertical_alignment(ram, VerticalAlign::Bottom)
+            .unwrap();
+
+        let out = yaml(&theme);
+        let label_block = out
+            .split_once("LABEL_0:")
+            .unwrap()
+            .1
+            .split_once("LABEL_1:")
+            .unwrap()
+            .0;
+        assert!(label_block.contains("ALIGN: left\n"));
+        assert!(label_block.contains("ANCHOR: lt\n"));
+        let cpu_label_block = out
+            .split_once("LABEL_1:")
+            .unwrap()
+            .1
+            .split_once("LABEL_2:")
+            .unwrap()
+            .0;
+        assert!(cpu_label_block.contains("ALIGN: right\n"));
+        assert!(cpu_label_block.contains("ANCHOR: rb\n"));
+        let ram_label_block = out
+            .split_once("LABEL_2:")
+            .unwrap()
+            .1
+            .split_once("STATS:")
+            .unwrap()
+            .0;
+        assert!(ram_label_block.contains("ALIGN: left\n"));
+        assert!(ram_label_block.contains("ANCHOR: lb\n"));
+        let cpu_block = out.split_once("  CPU:").unwrap().1;
+        assert!(cpu_block.contains("ALIGN: right\n"));
+        assert!(cpu_block.contains("ANCHOR: rb\n"));
     }
 }

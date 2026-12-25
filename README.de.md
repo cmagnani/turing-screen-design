@@ -1,17 +1,20 @@
 # Turing Screen Design
 
-[English](README.md) · [Français](README.fr.md) · **Deutsch** · [Español](README.es.md)
+[English](README.md) · [Français](README.fr.md) · **Deutsch** · [Español](README.es.md) · [Wiki](https://github.com/cmagnani/turing-screen-design/wiki)
 
-Turing Screen Design ist ein eigenständiger Linux-Editor zum Erstellen von Designs für [Turing Smart Screen Python](https://github.com/mathoudebine/turing-smart-screen-python). Der in Rust mit GTK4 entwickelte Editor bietet ein Menüband mit Registern, simulierte Vorschauszenarien, Live-Exportprüfungen und erneut bearbeitbare Exporte.
+Turing Screen Design ist ein eigenständiger Linux-Editor zum Erstellen von Designs für [Turing Smart Screen Python](https://github.com/mathoudebine/turing-smart-screen-python). Der in Rust mit GTK4 entwickelte Editor bietet Vorlagen, ein Menüband mit 10 Registern, Vektorformen, Bildebenen, Verlaufshintergründe mit Effekten, 30 Messwerte plus eigene Sensoren, simulierte und Live-Linux-Vorschauen, verlustfrei wieder bearbeitbare Exporte sowie **Installieren & Testen** direkt in Turing Smart Screen Python.
 
 ## Funktionen
 
-- Alle 11 von Turing Smart Screen Python 3.10.0 unterstützten Bildschirmgrößen im Hoch- und Querformat, mit einer kreisförmigen Vorschau für runde Displays.
-- 23 Messwerte für CPU, GPU (einschließlich VRAM belegt), Arbeitsspeicher, Laufwerke, Netzwerk, Uhrzeit und Laufzeit mit passenden Wert-, Balken-, Kreis- und Verlaufsdarstellungen.
-- Einklappbares Menüband mit Blockeinfügung per Klick oder Ziehen, präziser Geometrie, Ausrichten, gleichmäßigem Verteilen, einklappbaren **Ebenen** mit direktem Umbenennen, Gruppieren und Rückgängigmachen.
-- Bereich **Blockeinstellungen**: Beschriftungstext, Stilauswahl, durchsuchbarer Katalog mit 38 integrierten Schriftarten, automatische oder feste Schriftgröße (1–128 px), 9-teilige Textverankerung, RGB-Farbwahl sowie Optionen für Blockhintergrund und Messwertbezeichnung.
-- Modus **Vorschau** mit den Szenarien **Leerlauf**, **Unter Last** und **Maximalwerte**, einblendbare **Umrisse** beim Bearbeiten und laufende **Theme-Prüfung** (inkl. Prüfung des sichtbaren Bereichs für runde Displays und 9,2″).
-- Automatisches Speichern in `.turing-project`-Dateien, Projekt-Umbenennung, direktes Öffnen über die Befehlszeile oder den Dateimanager sowie erneut bearbeitbare Exporte mit `theme.turing-project`.
+- Alle 11 von Turing Smart Screen Python 3.10.0 unterstützten Bildschirmgrößen im Hoch- und Querformat, mit kreisförmiger Vorschau und sichtbarem 9,2″-Bereich.
+- **5 Startvorlagen** (**Datei → Vorlagen …**), die alle Exportprüfungen ohne Hinweise bestehen (3,5″ Hochformat, 3,5″ Querformat, 5″ Querformat, 2,1″/2,8″ rund und 9,2″ Querformat).
+- **30 integrierte Messwerte** für CPU, GPU (inkl. VRAM belegt, VRAM % und FPS), RAM, Swap, Laufwerk, Netzwerk (inkl. Ping), Uhrzeit und Laufzeit sowie **eigene Sensoren (`CUSTOM`)**.
+- **Register Zeichnen & Bildebenen**: Vektorformen (**Quadrat**, **Kreis**, **Linie**) mit Füllung, Stärke (1–64 px), Deckkraft, Eckenradius und 12 Farbfeldern sowie PNG-/JPEG-/SVG-Bildebenen (`STATIC_IMAGES`).
+- **Hintergrundstil & -effekte**: einfarbig, linearer Verlauf (mit Winkel) oder radialer Verlauf, Abdunkeln (%) und Weichzeichnen (px).
+- Einklappbares Menüband mit 10 Registern, Klick-/Drag-and-drop-Einfügung, Auswahlrahmen, **Raster** & **Einrasten** (4/8/10/16 px), Kopieren/Einfügen & Stil kopieren/einfügen, Ausrichten/Verteilen, einklappbare **Ebenen** mit Umbenennen sowie **Ausblenden/Sperren** und 50-stufiges **Rückgängig / Wiederholen**.
+- Bereich **Blockeinstellungen**: Beschriftungstext, Stilauswahl, durchsuchbarer Katalog mit 38 integrierten Schriftarten samt Live-Vorschau, feste Schriftgröße (1–128 px) oder **Auto**, 9-teilige Textverankerung, RGB-Farbwahl, automatische **Hintergrundpalette** (5 dominante Farben), **Pipette** und ausklappbare **Erweiterte Optionen**.
+- Modus **Vorschau** mit den Szenarien **Leerlauf**, **Unter Last**, **Maximalwerte** und **Live (Linux)**, einblendbare **Umrisse** beim Bearbeiten und laufende **Theme-Prüfung**.
+- Manuelles Speichern (**Speichern** / **Strg + S**, **Speichern unter …** / **Strg + Umschalt + S**) mit **(Geändert)**-Anzeige und Rückfrage bei ungespeicherten Änderungen, **Zuletzt** verwendete Projekte (bis zu 8), Umbenennen, erneut bearbeitbare Exporte mit `theme.turing-project` sowie **Installieren & Testen**.
 
 ## Unter Linux starten
 
@@ -23,18 +26,20 @@ cargo run --locked
 
 Sie können auch eine `.turing-project`-Datei, eine `theme.yaml`-Datei oder einen Designordner als Argument übergeben (oder direkt aus dem Dateimanager öffnen).
 
-## Design erstellen und exportieren
+## Design erstellen, exportieren und testen
 
-1. Wählen Sie Bildschirmgröße und -ausrichtung unter **Ansicht → Bildschirm** und ziehen Sie ein PNG- oder JPEG-Hintergrundbild auf die Arbeitsfläche (oder klicken Sie unter **Start** oder **Grundlagen** auf **Hintergrund**).
-2. Fügen Sie **Text**- und Messwertblöcke aus **Grundlagen** oder den Kategorieregistern per Klick (zentriert) oder per Drag-and-drop hinzu. Passen Sie sie rechts unter **Blockeinstellungen** an oder klappen Sie **Stile und Farben ziehen** aus, um Stile und Farbfelder direkt auf einen Block zu ziehen.
-3. Ordnen Sie die Elemente über **Anordnen** (oder **Start → Anordnung**), **Geometrie (px)** und **Ebenen** an. Mit **Strg + Mausrad** zoomen Sie, mit **Leertaste + Ziehen** verschieben Sie die Ansicht; die Zoomsteuerung (**−**, Prozent, **+**, **Einpassen**) finden Sie unter **Start** und **Ansicht**.
-4. Aktivieren Sie bei Bedarf **Umrisse** unter **Ansicht** und öffnen Sie **Vorschau** über die Schnellzugriffsleiste im Menüband, **Start** oder **Ansicht**, um **Leerlauf**, **Unter Last** und **Maximalwerte** zu prüfen. Beheben Sie Meldungen der **Theme-Prüfung** in der Kopfleiste.
-5. Vergeben Sie optional über **Umbenennen** unter **Datei** oder **Start** einen Projektnamen und klicken Sie auf **Exportieren** oder ziehen Sie einen Zielordner auf diese Schaltfläche. Benannte Projekte werden in einen Unterordner mit ihrem Namen exportiert (mit `-2`, `-3`, … bei Namenskonflikten), unbenannte in `turing-design-…`. Der Ordner enthält `theme.yaml`, `background.png` und einen per Prüfsumme gesicherten `theme.turing-project`-Stand. Wählen Sie zur Installation den Ordner `res/themes` von Turing Smart Screen Python als Ziel.
+1. Starten Sie über **Datei → Vorlagen …** oder wählen Sie Bildschirmgröße und -ausrichtung unter **Ansicht → Bildschirm**, ziehen Sie ein PNG-/JPEG-Bild auf die Arbeitsfläche oder gestalten Sie den Hintergrund unter **Ansicht → Hintergrundstil**.
+2. Fügen Sie **Text**, **Bild einfügen** (PNG, JPEG, SVG), Messwerte, **Eigener Sensor** oder **Zeichnen**-Formen per Klick oder Drag-and-drop hinzu. Passen Sie sie unter **Blockeinstellungen** (**Hintergrundpalette**, **Pipette**, **Erweiterte Optionen**) an oder klappen Sie **Stile und Farben ziehen** aus.
+3. Ordnen Sie die Elemente mit Auswahlrahmen, **Ansicht → Raster**, Zwischenablage unter **Start**, **Anordnen**, **Geometrie (px)** und **Ebenen** (ausblenden/sperren, gruppieren, umbenennen) an. Mit **Strg + Mausrad** zoomen Sie, mit **Leertaste + Ziehen** verschieben Sie die Ansicht, und mit **Rückgängig / Wiederholen** (`Strg + Z` / `Strg + Umschalt + Z`) kehren Sie Schritte um.
+4. Aktivieren Sie bei Bedarf **Umrisse** unter **Ansicht** und öffnen Sie **Vorschau** für **Leerlauf**, **Unter Last**, **Maximalwerte** oder **Live (Linux)**. Beheben Sie Hinweise der **Theme-Prüfung**.
+5. Klicken Sie auf **Exportieren**, um `theme.yaml`, `background.png` und `theme.turing-project` zu erzeugen (Formen werden in `background.png` eingebettet und bleiben in `theme.turing-project` bearbeitbar), oder nutzen Sie **Datei → Installieren & Testen**, nachdem Sie Ihren Turing Smart Screen Python-Ordner in den **Einstellungen** eingetragen haben.
 
-Um einen unveränderten Export weiterzubearbeiten oder ein vorhandenes Design zu öffnen, wählen Sie dessen `theme.yaml`, `theme.turing-project` oder ziehen den Ordner auf die Arbeitsfläche. Unveränderte Exporte von Turing Screen Design werden exakt als unabhängige Kopie geöffnet; fremde oder geänderte Designs werden aus YAML importiert, wobei übersprungene Elemente gemeldet werden.
+Um einen unveränderten Export weiterzubearbeiten oder ein vorhandenes Design zu öffnen, wählen Sie dessen `theme.yaml`, `theme.turing-project` oder ziehen den Ordner auf die Arbeitsfläche. Der Editor leitet den Projektnamen aus dem Ordner (oder dem YAML-Dateinamen) ab und speichert erst beim Klick auf **Speichern** (**Strg + S**) oder **Speichern unter …** (**Strg + Umschalt + S**).
 
 ## Einstellungen und Updates
 
-Das Register **Datei** enthält das Schnellmenü **Farben** (**Ton**, **Salbei**, **Schiefer**) und **Einstellungen** für Sprache, Farbschema sowie Standardgröße und -ausrichtung neuer Projekte. Die Oberfläche folgt der Systemsprache und unterstützt Deutsch, Englisch, Französisch und Spanisch (Englisch als Rückfallsprache). Eine manuell gewählte Sprache wird nach einem Neustart wirksam.
+Das Register **Datei** enthält das Schnellmenü **Farben** (**Ton**, **Salbei**, **Schiefer**) und **Einstellungen** für Sprache, Farbschema, Standardgröße und -ausrichtung, **Standardschriftart** (mit Vorschau), Schriftgröße, Standardfarbe und **Turing Smart Screen Python-Ordner**. Die Oberfläche unterstützt Deutsch, Englisch, Französisch und Spanisch (Systemsprache, Englisch als Rückfallsprache). Eine manuell gewählte Sprache wird nach einem Neustart wirksam.
 
 Über **Über** rechts in der Schnellzugriffsleiste sehen Sie die installierte Version, das Kompatibilitätsziel (`Turing Smart Screen Python 3.10.0`) und den Link zum Repository. Der Editor prüft beim Start automatisch GitHub und zeigt bei einer neueren Version einen Hinweis­punkt sowie ein ausblendbares Banner mit dem Link **Release ansehen**.
+
+Die vollständige Dokumentation finden Sie im [mehrsprachigen Projekt-Wiki](https://github.com/cmagnani/turing-screen-design/wiki).

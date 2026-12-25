@@ -1,17 +1,20 @@
 # Turing Screen Design
 
-[English](README.md) · **Français** · [Deutsch](README.de.md) · [Español](README.es.md)
+[English](README.md) · **Français** · [Deutsch](README.de.md) · [Español](README.es.md) · [Wiki](https://github.com/cmagnani/turing-screen-design/wiki)
 
-Turing Screen Design est un éditeur autonome pour Linux destiné à la création de thèmes pour [Turing Smart Screen Python](https://github.com/mathoudebine/turing-smart-screen-python). Écrit en Rust avec GTK4, il permet de composer des fonds, des libellés et des mesures système dans une interface à ruban, de simuler différents scénarios d’aperçu, de vérifier la validité de l’export et de rouvrir les thèmes exportés sans perdre leur édition complète.
+Turing Screen Design est un éditeur autonome pour Linux destiné à la création de thèmes pour [Turing Smart Screen Python](https://github.com/mathoudebine/turing-smart-screen-python). Écrit en Rust avec GTK4, il permet de partir de modèles prêts à l’emploi, de composer des fonds dégradés/floutés, des formes vectorielles, des calques d’images, des libellés et des mesures système dans un ruban à 10 onglets, de prévisualiser des scénarios simulés ou en temps réel sous Linux, de vérifier l’export, de rouvrir les thèmes exportés sans perte et d’installer/tester directement dans Turing Smart Screen Python.
 
 ## Fonctionnalités
 
-- Les 11 tailles d’écran prises en charge par Turing Smart Screen Python 3.10.0, en portrait et en paysage, avec un aperçu circulaire pour les écrans ronds.
-- 23 mesures du CPU, du GPU (dont la VRAM utilisée), de la mémoire, du disque, du réseau, de l’horloge et de la durée de fonctionnement, avec des styles compatibles en valeur, barre, jauge circulaire ou courbe historique.
-- Interface à ruban repliable avec insertion par clic ou glisser-déposer, positionnement précis, alignement, répartition, **Calques** hiérarchiques repliables avec renommage en ligne, groupement et annulation.
-- Panneau **Réglages du bloc** : texte du libellé en ligne, style, liste filtrable de 38 polices intégrées, taille automatique ou fixe (1–128 px), ancrage sur 9 positions, sélecteur de couleur RVB et visibilité du fond ou du libellé du bloc.
-- Mode **Aperçu** avec les scénarios **Repos**, **En charge** et **Valeurs maximales**, option **Pourtours** en édition et **Vérification du thème** en direct (incluant la zone visible des écrans ronds et 9,2″).
-- Sauvegarde automatique dans des fichiers `.turing-project`, renommage du projet, ouverture directe depuis le terminal ou le gestionnaire de fichiers et exports rééditables incluant `theme.turing-project`.
+- Les 11 tailles d’écran prises en charge par Turing Smart Screen Python 3.10.0, en portrait et en paysage, avec aperçu circulaire et zone visible du 9,2″.
+- **5 modèles de départ** (**Fichier → Modèles…**) validés sans alerte d’export (3,5″ portrait, 3,5″ paysage, 5″ paysage, 2,1″/2,8″ rond et 9,2″ paysage).
+- **30 mesures intégrées** couvrant CPU, GPU (dont VRAM utilisée, VRAM % et FPS), RAM, Swap, disque, réseau (dont Ping), horloge et uptime, ainsi que les **capteurs personnalisés (`CUSTOM`)**.
+- **Onglet Dessin et calques d’images** : formes vectorielles (**Carré**, **Rond**, **Ligne**) avec remplissage, épaisseur (1 à 64 px), opacité, coins arrondis et 12 pastilles, plus calques PNG/JPEG/SVG (`STATIC_IMAGES`).
+- **Styles et effets de fond** : fond uni, dégradé linéaire (avec angle) ou radial, assombrissement (%) et flou (px).
+- Ruban repliable de 10 onglets avec insertion par clic ou glisser-déposer, sélection par rectangle, **Grille** et **Aimantation** (4/8/10/16 px), copier/coller et copier/coller le style, alignement/répartition, **Calques** hiérarchiques avec renommage en ligne et **Masquer/Verrouiller**, et **Annuler / Rétablir** sur 50 niveaux.
+- Panneau **Réglages du bloc** : libellé en ligne, style, catalogue filtrable de 38 polices intégrées avec aperçu en direct, taille **Auto** ou fixe (1–128 px), ancrage sur 9 positions, sélecteur RVB complet, **Palette du fond** automatique (5 couleurs dominantes), **Pipette** sur le canevas et **Options avancées** repliables.
+- Mode **Aperçu** avec les scénarios **Repos**, **En charge**, **Valeurs maximales** et **Temps réel (Linux)**, option **Pourtours** en édition et **Vérification du thème** en direct.
+- Sauvegarde manuelle (**Enregistrer** / **Ctrl + S**, **Enregistrer sous…** / **Ctrl + Maj + S**) avec indicateur **(Modifié)** et confirmation avant fermeture, projets **Récents** (jusqu’à 8), renommage, exports rééditables incluant `theme.turing-project` et bouton **Installer & Tester** vers Turing Smart Screen Python.
 
 ## Lancer sous Linux
 
@@ -23,18 +26,20 @@ cargo run --locked
 
 Tu peux aussi passer un fichier `.turing-project`, un fichier `theme.yaml` ou un dossier de thème en argument (ou l’ouvrir directement depuis ton gestionnaire de fichiers).
 
-## Créer et exporter un thème
+## Créer, exporter et tester un thème
 
-1. Choisis la taille et l’orientation de l’écran dans **Affichage → Écran**, puis dépose un fond PNG ou JPEG sur le canevas (ou clique sur **Fond** dans **Accueil** ou **Essentiels**).
-2. Insère des blocs **Texte** et de mesure depuis **Essentiels** ou les onglets de catégories en cliquant (centré) ou en glissant sur le canevas. Personnalise-les dans **Réglages du bloc** à droite, ou déplie **Glisser les styles et couleurs** pour déposer directement un style ou une pastille sur un bloc.
-3. Organise les éléments via **Organiser** (ou **Accueil → Disposition**), **Géométrie (px)** et les **Calques**. Utilise **Ctrl + molette** pour zoomer, **Espace + glisser** pour déplacer la vue et les commandes de zoom (**−**, pourcentage, **+**, **Ajuster**) dans **Accueil** ou **Affichage**.
-4. Active **Pourtours** dans **Affichage** si besoin pendant l’édition, puis clique sur **Aperçu** dans la barre d’accès rapide du ruban, **Accueil** ou **Affichage** pour vérifier les scénarios **Repos**, **En charge** et **Valeurs maximales**. Corrige les éventuelles alertes affichées par **Vérification du thème** dans la barre de titre.
-5. Si tu le souhaites, utilise **Renommer** dans **Fichier** ou **Accueil** pour nommer le projet, puis clique sur **Exporter** ou dépose un dossier sur ce bouton. Un projet nommé est exporté dans un sous-dossier portant son nom (avec `-2`, `-3`, … si le dossier existe déjà) ; un projet sans nom utilise `turing-design-…`. Le dossier contient `theme.yaml`, `background.png` et une copie `theme.turing-project` vérifiée par empreinte. Pour installer le thème, choisis le dossier `res/themes` de Turing Smart Screen Python comme destination.
+1. Pars d’un modèle (**Fichier → Modèles…**) ou choisis la taille et l’orientation dans **Affichage → Écran**, puis dépose un fond PNG/JPEG ou règle le style du fond dans **Affichage → Style du fond**.
+2. Insère des blocs **Texte**, **Ajouter image** (PNG, JPEG, SVG), des mesures, un **Capteur personnalisé** ou des formes (**Dessin**) en cliquant ou en glissant sur le canevas. Personnalise-les dans **Réglages du bloc** (**Palette du fond**, **Pipette**, **Options avancées**) ou déplie **Glisser les styles et couleurs**.
+3. Organise les éléments avec la sélection par rectangle, **Affichage → Grille**, le presse-papiers dans **Accueil**, **Organiser**, **Géométrie (px)** et les **Calques** (masquer/verrouiller, grouper, renommer). Utilise **Ctrl + molette** pour zoomer, **Espace + glisser** pour déplacer la vue et **Annuler / Rétablir** (`Ctrl + Z` / `Ctrl + Maj + Z`).
+4. Active **Pourtours** dans **Affichage** si besoin pendant l’édition, puis clique sur **Aperçu** pour vérifier **Repos**, **En charge**, **Valeurs maximales** ou **Temps réel (Linux)**. Corrige les éventuelles alertes dans **Vérification du thème**.
+5. Clique sur **Exporter** pour générer `theme.yaml`, `background.png` et `theme.turing-project` vérifié par empreinte (les formes sont intégrées à `background.png` tout en restant modifiables dans `theme.turing-project`), ou clique sur **Fichier → Installer & Tester** après avoir défini ton dossier Turing Smart Screen Python dans **Paramètres**.
 
-Pour reprendre un export non modifié ou partir d’un thème existant, ouvre son fichier `theme.yaml`, son `theme.turing-project` ou dépose son dossier sur le canevas. Un export Turing Screen Design intact se rouvre comme une copie éditable fidèle ; un thème externe ou modifié est importé depuis le YAML avec un bilan des éléments ignorés.
+Pour reprendre un export non modifié ou partir d’un thème existant, ouvre son `theme.yaml`, son `theme.turing-project` ou dépose son dossier sur le canevas. L’éditeur déduit le nom du projet à partir du dossier (ou du nom de fichier YAML) et ne crée pas de fichier `.turing-project` tant que tu ne cliques pas sur **Enregistrer** (**Ctrl + S**) ou **Enregistrer sous…** (**Ctrl + Maj + S**).
 
 ## Paramètres et mises à jour
 
-L’onglet **Fichier** regroupe le menu rapide **Couleurs** (**Argile**, **Sauge**, **Ardoise**) et **Paramètres**, où tu peux choisir la langue, le thème de couleurs ainsi que la taille et l’orientation par défaut des nouveaux projets. L’interface suit la langue du système et prend en charge le français, l’anglais, l’allemand et l’espagnol (anglais par défaut pour les autres langues). Le choix manuel d’une langue prend effet au redémarrage.
+L’onglet **Fichier** regroupe le menu rapide **Couleurs** (**Argile**, **Sauge**, **Ardoise**) et **Paramètres**, où tu peux régler la langue, le thème de couleurs, la taille et l’orientation par défaut, la **Police par défaut** (avec aperçu), la taille de police, la couleur par défaut et le **Dossier Turing Smart Screen Python**. L’interface prend en charge le français, l’anglais, l’allemand et l’espagnol (suivant la langue système, repli vers l’anglais). Le choix manuel d’une langue prend effet au redémarrage.
 
 Clique sur **À propos** en haut à droite de la barre d’accès rapide pour afficher la version installée, la compatibilité cible (`Turing Smart Screen Python 3.10.0`) et le lien vers le dépôt. L’éditeur vérifie automatiquement GitHub au démarrage et affiche un point indicateur ainsi qu’un bandeau masquable avec le lien **Voir la version** lorsqu’une mise à jour est disponible.
+
+Pour la documentation complète, consulte le [Wiki multilingue du projet](https://github.com/cmagnani/turing-screen-design/wiki).

@@ -1,6 +1,6 @@
 # Écrans et paramètres
 
-[Accueil](Home) · [Premiers pas](Guide-FR) · [Projets et thèmes](Themes-FR) · [English](Screens-EN) · **Français** · [Deutsch](Screens-DE) · [Español](Screens-ES)
+[Accueil](Home) · [Premiers pas](Guide-FR) · [Mesures et options](Metrics-FR) · [Projets et thèmes](Themes-FR) · [English](Screens-EN) · **Français** · [Deutsch](Screens-DE) · [Español](Screens-ES)
 
 ## Profils d’écran
 
@@ -23,13 +23,16 @@ Ouvre **Affichage → Écran** dans le ruban pour choisir la taille de l’écra
 - **Écrans ronds**. L’aperçu masque les coins, et **Vérification du thème** signale les éléments placés hors de la zone circulaire visible. L’export conserve l’image complète de 480 × 480 px.
 - **Écran 9,2″**. En paysage, l’aperçu montre la zone visible de 1920 × 462 px, et **Vérification du thème** signale les éléments qui en sortent. Le thème est exporté à 1920 × 480 px, puis recadré par Turing Smart Screen Python. [Notes de version de Turing Smart Screen Python 3.10.0](https://github.com/mathoudebine/turing-smart-screen-python/releases/tag/3.10.0)
 
-## Paramètres des nouveaux projets
+## Paramètres et valeurs par défaut
 
-Ouvre l’onglet **Fichier** pour changer rapidement de palette avec **Couleurs** (**Argile**, **Sauge**, **Ardoise**) ou ouvrir **Paramètres**. Tu peux y régler le thème de couleurs de l’interface, la langue ainsi que la taille et l’orientation des nouveaux projets. Les choix initiaux sont **3,5″** et **Portrait**. Un projet existant garde le profil qui lui est propre.
+Ouvre l’onglet **Fichier** pour changer rapidement de palette avec **Couleurs** (**Argile**, **Sauge**, **Ardoise**) ou ouvrir **Paramètres**. Tu peux y configurer :
 
-L’éditeur prend en charge le français, l’anglais, l’allemand et l’espagnol. **Langue du système** suit la langue du système et utilise l’anglais si celle-ci n’est pas prise en charge. Le choix manuel d’une langue s’applique au redémarrage de l’éditeur.
+- Le **thème de couleurs** (**Argile**, **Sauge**, **Ardoise**) et la **langue** (français, anglais, allemand, espagnol ou **Langue du système**, avec repli vers l’anglais). Le choix manuel d’une langue s’applique au redémarrage.
+- La **taille d’écran** et l’**orientation** des nouveaux projets (valeurs initiales : **3,5″** et **Portrait**). Les projets existants conservent leur profil propre.
+- La **Police par défaut** (avec aperçu **Exemple** en direct), la **taille de police par défaut** (1 à 128 px ; **16 px** initialement) et la **couleur par défaut** appliquées aux nouveaux blocs et formes.
+- Le **Dossier Turing Smart Screen Python** (utilisé par **Fichier → Installer & Tester** pour exporter dans `res/themes`, mettre à jour `config.yaml` et redémarrer le service ou lancer `theme-editor.py`).
 
-Les paramètres sont enregistrés dans `$XDG_CONFIG_HOME/turing-screen-design/settings.ini`. L’emplacement par défaut sous Linux est `~/.config/turing-screen-design/settings.ini`.
+Les paramètres sont enregistrés dans `$XDG_CONFIG_HOME/turing-screen-design/settings.ini` (`~/.config/turing-screen-design/settings.ini` par défaut sous Linux), qui mémorise également les réglages de **Grille** (`GridVisible`, `GridSnap`, `GridStep`) et la liste des **projets récents** (`[Recent]`, jusqu’à 8 entrées).
 
 ## À propos et mises à jour
 

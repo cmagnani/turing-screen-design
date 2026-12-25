@@ -14,7 +14,9 @@ Depuis la racine du dépôt local de l’application, remplace `COMPTE/DEPOT` pa
 
 ```sh
 git clone https://github.com/COMPTE/DEPOT.wiki.git ../turing-screen-design-wiki &&
-  cp -i wiki/*.md ../turing-screen-design-wiki/
+  cp -i wiki/*.md ../turing-screen-design-wiki/ &&
+  mkdir -p ../turing-screen-design-wiki/images &&
+  cp -i wiki/images/*.png ../turing-screen-design-wiki/images/
 ```
 
 `cp -i` demande confirmation si un fichier existe déjà. Vérifie notamment l’accueil et la barre latérale si le wiki contient déjà de la documentation.
@@ -22,8 +24,8 @@ git clone https://github.com/COMPTE/DEPOT.wiki.git ../turing-screen-design-wiki 
 ```sh
 cd ../turing-screen-design-wiki
 git status --short
-git add -- Home.md _Sidebar.md Guide-*.md Themes-*.md Screens-*.md
-git diff --cached
+git add -- Home.md _Sidebar.md Guide-*.md Metrics-*.md Themes-*.md Screens-*.md images/*.png
+git diff --cached --stat
 ```
 
 Une fois les changements vérifiés, publie-les sur la branche par défaut du wiki, puis ouvre l’onglet **Wiki** pour vérifier l’accueil et la navigation dans les quatre langues. [Documentation GitHub sur la modification locale](https://docs.github.com/fr/communities/documenting-your-project-with-wikis/adding-or-editing-wiki-pages)

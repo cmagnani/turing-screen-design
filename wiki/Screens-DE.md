@@ -1,6 +1,6 @@
 # Bildschirme und Einstellungen
 
-[Startseite](Home) · [Erste Schritte](Guide-DE) · [Projekte und Designs](Themes-DE) · [English](Screens-EN) · [Français](Screens-FR) · **Deutsch** · [Español](Screens-ES)
+[Startseite](Home) · [Erste Schritte](Guide-DE) · [Messwerte und Optionen](Metrics-DE) · [Projekte und Designs](Themes-DE) · [English](Screens-EN) · [Français](Screens-FR) · **Deutsch** · [Español](Screens-ES)
 
 ## Bildschirmprofile
 
@@ -23,13 +23,16 @@ Wählen Sie unter **Ansicht → Bildschirm** im Menüband die Bildschirmgröße 
 - **Runde Displays**. Die Vorschau blendet die Ecken aus, und die **Theme-Prüfung** meldet Elemente außerhalb des sichtbaren runden Bereichs. Exportiert wird das vollständige Bild mit 480 × 480 px.
 - **9,2″-Display**. Die Vorschau zeigt im Querformat den sichtbaren Bereich von 1920 × 462 px, und die **Theme-Prüfung** meldet Elemente außerhalb dieses Bereichs. Das Design wird mit 1920 × 480 px exportiert und von Turing Smart Screen Python zugeschnitten. [Versionshinweise zu Turing Smart Screen Python 3.10.0](https://github.com/mathoudebine/turing-smart-screen-python/releases/tag/3.10.0)
 
-## Vorgaben für neue Projekte
+## Einstellungen und Vorgaben
 
-Über das Register **Datei** wechseln Sie das Farbschema schnell im Menü **Farben** (**Ton**, **Salbei**, **Schiefer**) oder öffnen die **Einstellungen**. Dort wählen Sie Farbschema, Sprache sowie Bildschirmgröße und Ausrichtung für neue Projekte. Die anfänglichen Vorgaben sind **3,5″** und **Hochformat**. Bereits angelegte Projekte behalten ihr eigenes Profil.
+Über das Register **Datei** wechseln Sie das Farbschema schnell im Menü **Farben** (**Ton**, **Salbei**, **Schiefer**) oder öffnen die **Einstellungen**. Dort legen Sie fest:
 
-Der Editor unterstützt Deutsch, Englisch, Französisch und Spanisch. Mit **Systemsprache** folgt er der Systemsprache und verwendet Englisch, falls diese nicht unterstützt wird. Eine manuell ausgewählte Sprache wird nach einem Neustart wirksam.
+- **Farbschema** (**Ton**, **Salbei**, **Schiefer**) und **Sprache** (Deutsch, Englisch, Französisch, Spanisch oder **Systemsprache** mit Englisch als Rückfallsprache). Eine manuelle Sprachwahl wirkt nach dem Neustart.
+- **Bildschirmgröße** und **Ausrichtung** für neue Projekte (Standard: **3,5″** und **Hochformat**). Bereits angelegte Projekte behalten ihr Profil.
+- **Standardschriftart** (mit Live-**Beispiel**-Vorschau), **Standard-Schriftgröße** (1–128 px; Standard **16 px**) und **Standardfarbe** für neu hinzugefügte Elemente und Formen.
+- **Turing Smart Screen Python-Ordner** (für **Datei → Installieren & Testen**, um nach `res/themes` zu exportieren, `config.yaml` zu aktualisieren und den Dienst neu zu starten oder `theme-editor.py` zu öffnen).
 
-Die Einstellungen werden unter `$XDG_CONFIG_HOME/turing-screen-design/settings.ini` gespeichert. Der Standardpfad unter Linux ist `~/.config/turing-screen-design/settings.ini`.
+Die Einstellungen werden in `$XDG_CONFIG_HOME/turing-screen-design/settings.ini` (`~/.config/turing-screen-design/settings.ini` unter Linux) gespeichert, zusammen mit den **Raster**-Optionen (`GridVisible`, `GridSnap`, `GridStep`) und der Liste **Zuletzt verwendete Projekte** (`[Recent]`, bis zu 8 Einträge).
 
 ## Über und Updates
 

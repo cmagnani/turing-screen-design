@@ -1,6 +1,6 @@
 # Displays and settings
 
-[Home](Home) · [Getting started](Guide-EN) · [Projects and themes](Themes-EN) · **English** · [Français](Screens-FR) · [Deutsch](Screens-DE) · [Español](Screens-ES)
+[Home](Home) · [Getting started](Guide-EN) · [Metrics and options](Metrics-EN) · [Projects and themes](Themes-EN) · **English** · [Français](Screens-FR) · [Deutsch](Screens-DE) · [Español](Screens-ES)
 
 ## Screen profiles
 
@@ -23,13 +23,16 @@ Use **View → Screen** in the ribbon to choose the screen size and toggle betwe
 - **Round displays**. The preview masks the corners, and **Theme checks** flags items placed outside the visible circular area. The export keeps the complete 480 × 480 px image.
 - **9.2″ display**. The preview shows the visible 1920 × 462 px area in landscape, and **Theme checks** flags items outside that visible region. The export keeps 1920 × 480 px for Turing Smart Screen Python to crop. [Turing Smart Screen Python 3.10.0 release notes](https://github.com/mathoudebine/turing-smart-screen-python/releases/tag/3.10.0)
 
-## Defaults for new projects
+## Settings and defaults
 
-Open the **File** tab to switch the interface palette quickly via **Colors** (**Clay**, **Sage**, **Slate**) or open **Settings**. There you can change the interface color theme, language, and the screen size and orientation to use when starting a new project. The initial defaults are **3.5″** and **Portrait**. Existing projects keep their own profiles.
+Open the **File** tab to switch the interface palette quickly via **Colors** (**Clay**, **Sage**, **Slate**) or open **Settings**. There you can configure:
 
-The editor supports English, French, German, and Spanish. **System default** follows the system language and uses English when that language is unsupported. A manual language choice takes effect after restarting the editor.
+- **Color theme** (**Clay**, **Sage**, **Slate**) and **Language** (English, French, German, Spanish, or **System default**, falling back to English). Manual language changes take effect after restarting the editor.
+- **Screen size** and **Orientation** for new projects (initial defaults: **3.5″** and **Portrait**). Existing projects keep their own profiles.
+- **Default font** (with live **Example** preview), **Default font size** (1–128 px; initial default **16 px**), and **Default color** applied to newly added blocks and shapes.
+- **Turing Smart Screen Python folder** (used by **File → Install & Test** to export into `res/themes`, update `config.yaml`, and restart the service or launch `theme-editor.py`).
 
-Settings are stored in `$XDG_CONFIG_HOME/turing-screen-design/settings.ini`, with `~/.config/turing-screen-design/settings.ini` as the default location on Linux.
+Settings are stored in `$XDG_CONFIG_HOME/turing-screen-design/settings.ini` (`~/.config/turing-screen-design/settings.ini` by default on Linux), which also persists your **Grid** preferences (`GridVisible`, `GridSnap`, `GridStep`) and **Recent projects** (`[Recent]`, up to 8 entries).
 
 ## About and updates
 

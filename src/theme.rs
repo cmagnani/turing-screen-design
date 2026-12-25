@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::rc::Rc;
 
 use gtk::gdk_pixbuf::Pixbuf;
 
@@ -342,7 +343,7 @@ impl Profile {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Presentation {
     Value,
     Bar,
@@ -366,18 +367,168 @@ impl Presentation {
 pub type Color = [u8; 3];
 pub const DEFAULT_FOREGROUND: Color = [230, 242, 255];
 pub const METER_TRACK: Color = [47, 62, 84];
+pub const DEFAULT_SHAPE_LINE_WIDTH: i32 = 3;
+pub const MAX_SHAPE_LINE_WIDTH: i32 = 64;
+pub const MAX_CORNER_RADIUS: i32 = 256;
+pub const MAX_BLUR_RADIUS: u8 = 20;
+pub const MAX_DIM_OPACITY: u8 = 230;
+pub const DEFAULT_BACKDROP_COLOR: Color = [16, 23, 35];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackdropFill {
+    Solid(Color),
+    LinearGradient {
+        start: Color,
+        end: Color,
+        angle: i32,
+    },
+    RadialGradient {
+        inner: Color,
+        outer: Color,
+    },
+}
+
+impl Default for BackdropFill {
+    fn default() -> Self {
+        Self::Solid(DEFAULT_BACKDROP_COLOR)
+    }
+}
+
+struct ImageData {
+    pixbuf: Pixbuf,
+    hash: String,
+}
+
+#[derive(Clone)]
+pub struct ImageAsset {
+    inner: Rc<ImageData>,
+}
+
+impl ImageAsset {
+    pub fn from_pixbuf(pixbuf: Pixbuf) -> Self {
+        let mut header = Vec::with_capacity(16);
+        header.extend_from_slice(&pixbuf.width().to_le_bytes());
+        header.extend_from_slice(&pixbuf.height().to_le_bytes());
+        header.extend_from_slice(&pixbuf.n_channels().to_le_bytes());
+        header.extend_from_slice(&pixbuf.rowstride().to_le_bytes());
+        let bytes = pixbuf.read_pixel_bytes();
+        let mut checksum = gtk::glib::Checksum::new(gtk::glib::ChecksumType::Sha256)
+            .expect("GLib supports SHA-256");
+        checksum.update(&header);
+        checksum.update(bytes.as_ref());
+        let hash = checksum.string().expect("checksum string").to_string();
+        Self {
+            inner: Rc::new(ImageData { pixbuf, hash }),
+        }
+    }
+
+    pub fn pixbuf(&self) -> &Pixbuf {
+        &self.inner.pixbuf
+    }
+
+    pub fn hash(&self) -> &str {
+        &self.inner.hash
+    }
+}
+
+impl std::fmt::Debug for ImageAsset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImageAsset")
+            .field("width", &self.inner.pixbuf.width())
+            .field("height", &self.inner.pixbuf.height())
+            .field("hash", &self.inner.hash)
+            .finish()
+    }
+}
+
+impl PartialEq for ImageAsset {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner) || self.inner.hash == other.inner.hash
+    }
+}
+
+impl Eq for ImageAsset {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Square,
+    Circle,
+    Line,
+}
+
+impl Shape {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Square => tr!(ShapeSquare),
+            Self::Circle => tr!(ShapeCircle),
+            Self::Line => tr!(ShapeLine),
+        }
+    }
+
+    pub fn default_size(self) -> Size {
+        match self {
+            Self::Square | Self::Circle => Size::new(80, 80),
+            Self::Line => Size::new(120, 12),
+        }
+    }
+
+    pub fn supports_fill(self) -> bool {
+        matches!(self, Self::Square | Self::Circle)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShapeStyle {
+    pub filled: bool,
+    pub line_width: i32,
+    pub alpha: u8,
+    pub corner_radius: i32,
+}
+
+impl Default for ShapeStyle {
+    fn default() -> Self {
+        Self {
+            filled: true,
+            line_width: DEFAULT_SHAPE_LINE_WIDTH,
+            alpha: 255,
+            corner_radius: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomSensor {
+    pub name: String,
+    pub presentation: Presentation,
+    pub sample: String,
+}
+
+impl Default for CustomSensor {
+    fn default() -> Self {
+        Self {
+            name: "CustomSensor".into(),
+            presentation: Presentation::Value,
+            sample: "42".into(),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
     Label(String),
     Metric(Metric, Presentation),
+    CustomMetric(CustomSensor),
+    Shape(Shape, ShapeStyle),
+    Image { asset: ImageAsset, opacity: u8 },
 }
 
 impl Content {
     fn minimum_size(&self) -> Size {
         match self {
-            Self::Metric(..) => Size::new(56, 20),
+            Self::Metric(..) | Self::CustomMetric(_) => Size::new(56, 20),
             Self::Label(_) => Size::new(24, 14),
+            Self::Shape(Shape::Line, _) => Size::new(4, 4),
+            Self::Shape(..) | Self::Image { .. } => Size::new(8, 8),
         }
     }
 }
@@ -651,11 +802,67 @@ pub const FONTS: &[FontChoice] = &[
 ];
 
 #[derive(Clone, PartialEq)]
+pub struct BlockStyleSnapshot {
+    pub color: Color,
+    pub font: Option<String>,
+    pub font_size: Option<i32>,
+    pub alignment: Option<TextAlign>,
+    pub vertical_alignment: Option<VerticalAlign>,
+    pub show_background: bool,
+    pub show_metric_label: bool,
+    pub shape_style: Option<ShapeStyle>,
+    pub radial: Option<RadialStyle>,
+    pub history: Option<HistoryStyle>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridSettings {
+    pub visible: bool,
+    pub snap: bool,
+    pub step: i32,
+}
+
+impl Default for GridSettings {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            snap: false,
+            step: 8,
+        }
+    }
+}
+
+impl GridSettings {
+    pub const STEPS: [i32; 4] = [4, 8, 10, 16];
+
+    pub fn normalize_step(step: i32) -> i32 {
+        if Self::STEPS.contains(&step) { step } else { 8 }
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub struct ItemOptions {
+    pub metric_label_text: Option<String>,
+    pub metric_label_color: Option<Color>,
+    pub block_background_color: Option<Color>,
+    pub bar_outline: bool,
+    pub bar_track_color: Option<Color>,
+    pub show_unit: Option<bool>,
+    pub range: Option<(f64, f64)>,
+    pub interval: Option<i32>,
+    pub format: Option<String>,
+    pub radial: Option<RadialStyle>,
+    pub history: Option<HistoryStyle>,
+}
+
+#[derive(Clone, PartialEq)]
 pub struct Item {
     id: u64,
     pub custom_name: Option<String>,
     pub group: Option<i32>,
     pub aspect_locked: bool,
+    pub visible: bool,
+    pub locked: bool,
     pub content: Content,
     pub rect: Rect,
     pub color: Color,
@@ -664,6 +871,7 @@ pub struct Item {
     pub alignment: Option<TextAlign>,
     pub vertical_alignment: Option<VerticalAlign>,
     pub imported: Option<ImportedStyle>,
+    pub options: ItemOptions,
     pub show_background: bool,
     pub show_metric_label: bool,
 }
@@ -680,6 +888,8 @@ impl Item {
             custom_name: None,
             group: None,
             aspect_locked: false,
+            visible: true,
+            locked: false,
             content,
             rect,
             color,
@@ -688,8 +898,29 @@ impl Item {
             alignment: None,
             vertical_alignment: None,
             imported,
+            options: ItemOptions::default(),
             show_background: true,
             show_metric_label: true,
+        }
+    }
+
+    pub fn style_snapshot(&self) -> BlockStyleSnapshot {
+        BlockStyleSnapshot {
+            color: self.color,
+            font: self.font().map(str::to_owned),
+            font_size: self.explicit_font_size(),
+            alignment: self.has_alignment().then(|| self.alignment()),
+            vertical_alignment: self.has_alignment().then(|| self.vertical_alignment()),
+            show_background: self.show_background,
+            show_metric_label: self.show_metric_label,
+            shape_style: match self.content {
+                Content::Shape(_, style) => Some(style),
+                _ => None,
+            },
+            radial: matches!(self.content, Content::Metric(_, Presentation::Radial))
+                .then(|| self.radial_style()),
+            history: matches!(self.content, Content::Metric(_, Presentation::History))
+                .then(|| self.history_style()),
         }
     }
 
@@ -704,15 +935,19 @@ impl Item {
     }
 
     pub fn range(&self, metric: Metric) -> (f64, f64) {
-        self.imported
-            .as_ref()
-            .and_then(|style| style.range)
+        self.options
+            .range
+            .or_else(|| self.imported.as_ref().and_then(|style| style.range))
             .unwrap_or((0.0, f64::from(metric.scale_max())))
     }
 
     pub fn fill_fraction(&self, metric: Metric, value: f64) -> f64 {
         let (min, max) = self.range(metric);
-        ((value - min) / (max - min)).clamp(0.0, 1.0)
+        let span = max - min;
+        if span <= 0.0 || !span.is_finite() {
+            return 0.0;
+        }
+        ((value - min) / span).clamp(0.0, 1.0)
     }
 
     pub fn preferred_font(&self, fallback: i32) -> i32 {
@@ -723,14 +958,16 @@ impl Item {
     }
 
     pub fn history_style(&self) -> HistoryStyle {
-        self.imported
-            .as_ref()
-            .and_then(|style| style.history)
+        self.options
+            .history
+            .or_else(|| self.imported.as_ref().and_then(|style| style.history))
             .unwrap_or_default()
     }
 
     pub fn interval(&self) -> Option<i32> {
-        self.imported.as_ref().and_then(|style| style.interval)
+        self.options
+            .interval
+            .or_else(|| self.imported.as_ref().and_then(|style| style.interval))
     }
 
     pub fn alignment(&self) -> TextAlign {
@@ -746,16 +983,39 @@ impl Item {
     }
 
     pub fn format(&self) -> Option<&str> {
-        self.imported
-            .as_ref()
-            .and_then(|style| style.format.as_deref())
+        self.options
+            .format
+            .as_deref()
+            .or_else(|| self.imported.as_ref().and_then(|style| style.format.as_deref()))
     }
 
     pub fn show_unit(&self) -> bool {
-        self.imported
-            .as_ref()
-            .and_then(|style| style.show_unit)
+        self.options
+            .show_unit
+            .or_else(|| self.imported.as_ref().and_then(|style| style.show_unit))
             .unwrap_or(true)
+    }
+
+    pub fn metric_label_text(&self) -> Option<&str> {
+        self.options.metric_label_text.as_deref()
+    }
+
+    pub fn metric_label_color(&self) -> Option<Color> {
+        self.options.metric_label_color
+    }
+
+    pub fn block_background_color(&self) -> Option<Color> {
+        self.options
+            .block_background_color
+            .or_else(|| self.imported.as_ref().and_then(|style| style.background))
+    }
+
+    pub fn bar_outline(&self) -> bool {
+        self.options.bar_outline
+    }
+
+    pub fn bar_track_color(&self) -> Color {
+        self.options.bar_track_color.unwrap_or(METER_TRACK)
     }
 
     pub fn font(&self) -> Option<&str> {
@@ -770,18 +1030,45 @@ impl Item {
     }
 
     pub fn has_font(&self) -> bool {
-        match self.content {
-            Content::Label(_) | Content::Metric(_, Presentation::Value | Presentation::Radial) => {
+        match &self.content {
+            Content::Label(_)
+            | Content::Metric(_, Presentation::Value | Presentation::Radial) => true,
+            Content::CustomMetric(s)
+                if matches!(s.presentation, Presentation::Value | Presentation::Radial) =>
+            {
                 true
             }
-            Content::Metric(..) => self.has_metric_label() && self.show_metric_label,
+            Content::Metric(..) | Content::CustomMetric(_) => {
+                self.has_metric_label() && self.show_metric_label
+            }
+            Content::Shape(..) | Content::Image { .. } => false,
         }
     }
 
     pub fn has_font_size(&self) -> bool {
+        match &self.content {
+            Content::Label(_)
+            | Content::Metric(_, Presentation::Value | Presentation::Radial) => true,
+            Content::CustomMetric(s) => {
+                matches!(s.presentation, Presentation::Value | Presentation::Radial)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn has_alignment(&self) -> bool {
+        !matches!(self.content, Content::Shape(..) | Content::Image { .. })
+    }
+
+    pub fn has_shape_fill(&self) -> bool {
+        matches!(self.content, Content::Shape(shape, _) if shape.supports_fill())
+    }
+
+    pub fn has_shape_line_width(&self) -> bool {
         matches!(
             self.content,
-            Content::Label(_) | Content::Metric(_, Presentation::Value | Presentation::Radial)
+            Content::Shape(Shape::Line, _)
+                | Content::Shape(_, ShapeStyle { filled: false, .. })
         )
     }
 
@@ -792,9 +1079,9 @@ impl Item {
     }
 
     pub fn radial_style(&self) -> RadialStyle {
-        self.imported
-            .as_ref()
-            .and_then(|style| style.radial)
+        self.options
+            .radial
+            .or_else(|| self.imported.as_ref().and_then(|style| style.radial))
             .unwrap_or_default()
     }
 
@@ -808,6 +1095,11 @@ impl Item {
             Content::Metric(metric, presentation) => {
                 format!("{} · {}", metric.label(), presentation.label())
             }
+            Content::CustomMetric(sensor) => {
+                format!("{} · {}", sensor.name, sensor.presentation.label())
+            }
+            Content::Shape(shape, _) => shape.label().to_owned(),
+            Content::Image { .. } => tr!(ImageLayer).to_owned(),
         }
     }
 
@@ -829,7 +1121,27 @@ impl Item {
     }
 
     pub fn has_metric_label(&self) -> bool {
-        self.imported.is_none() && matches!(self.content, Content::Metric(..))
+        self.imported.is_none()
+            && matches!(self.content, Content::Metric(..) | Content::CustomMetric(_))
+    }
+
+    pub fn is_metric(&self) -> bool {
+        matches!(self.content, Content::Metric(..) | Content::CustomMetric(_))
+    }
+
+    pub fn is_presentation(&self, expected: Presentation) -> bool {
+        match &self.content {
+            Content::Metric(_, p) => *p == expected,
+            Content::CustomMetric(s) => s.presentation == expected,
+            _ => false,
+        }
+    }
+
+    pub fn is_clock_or_date(&self) -> bool {
+        matches!(
+            self.content,
+            Content::Metric(Metric::Date | Metric::Time, Presentation::Value)
+        )
     }
 
     pub fn metric_value_rect(&self, presentation: Presentation) -> Rect {
@@ -885,6 +1197,10 @@ pub struct Background {
     pub image: Pixbuf,
     pub rect: Rect,
     pub aspect_locked: bool,
+    pub visible: bool,
+    pub locked: bool,
+    pub dim_opacity: u8,
+    pub blur_radius: u8,
     pub custom_name: Option<String>,
 }
 
@@ -894,6 +1210,10 @@ impl Background {
             image,
             rect,
             aspect_locked: true,
+            visible: true,
+            locked: false,
+            dim_opacity: 0,
+            blur_radius: 0,
             custom_name: None,
         }
     }
@@ -912,6 +1232,7 @@ pub struct Guides {
 #[derive(Clone, Default, PartialEq)]
 pub struct Theme {
     pub profile: Profile,
+    pub backdrop: BackdropFill,
     pub background: Option<Background>,
     pub items: Vec<Item>,
     unlocked_groups: BTreeSet<i32>,
@@ -922,6 +1243,279 @@ pub struct Theme {
 impl Theme {
     pub fn is_empty(&self) -> bool {
         self.background.is_none() && self.items.is_empty()
+    }
+
+    pub fn has_visible_content(&self) -> bool {
+        self.backdrop != BackdropFill::default()
+            || self.background.as_ref().is_some_and(|bg| bg.visible)
+            || self.items.iter().any(|item| item.visible)
+    }
+
+    pub fn is_element_visible(&self, element: Element) -> bool {
+        match element {
+            Element::Background => self.background.as_ref().is_some_and(|bg| bg.visible),
+            Element::Item(_) => self.item(element).is_some_and(|item| item.visible),
+        }
+    }
+
+    pub fn is_element_locked(&self, element: Element) -> bool {
+        match element {
+            Element::Background => self.background.as_ref().is_some_and(|bg| bg.locked),
+            Element::Item(_) => self.item(element).is_some_and(|item| item.locked),
+        }
+    }
+
+    pub fn is_layer_visible(&self, layer: Layer) -> bool {
+        match layer {
+            Layer::Item(element) => self.is_element_visible(element),
+            Layer::Group(group) => self
+                .items
+                .iter()
+                .any(|item| item.group == Some(group) && item.visible),
+        }
+    }
+
+    pub fn is_layer_locked(&self, layer: Layer) -> bool {
+        match layer {
+            Layer::Item(element) => self.is_element_locked(element),
+            Layer::Group(group) => {
+                let mut members = self.items.iter().filter(|item| item.group == Some(group));
+                members.clone().next().is_some() && members.all(|item| item.locked)
+            }
+        }
+    }
+
+    pub fn set_layer_visible(&mut self, layer: Layer, visible: bool) -> bool {
+        match layer {
+            Layer::Item(Element::Background) => {
+                if let Some(bg) = self.background.as_mut()
+                    && bg.visible != visible
+                {
+                    bg.visible = visible;
+                    return true;
+                }
+                false
+            }
+            Layer::Item(element) => {
+                if let Some(item) = self.item_mut(element)
+                    && item.visible != visible
+                {
+                    item.visible = visible;
+                    return true;
+                }
+                false
+            }
+            Layer::Group(group) => {
+                let mut changed = false;
+                for item in &mut self.items {
+                    if item.group == Some(group) && item.visible != visible {
+                        item.visible = visible;
+                        changed = true;
+                    }
+                }
+                changed
+            }
+        }
+    }
+
+    pub fn set_layer_locked(&mut self, layer: Layer, locked: bool) -> bool {
+        match layer {
+            Layer::Item(Element::Background) => {
+                if let Some(bg) = self.background.as_mut()
+                    && bg.locked != locked
+                {
+                    bg.locked = locked;
+                    return true;
+                }
+                false
+            }
+            Layer::Item(element) => {
+                if let Some(item) = self.item_mut(element)
+                    && item.locked != locked
+                {
+                    item.locked = locked;
+                    return true;
+                }
+                false
+            }
+            Layer::Group(group) => {
+                let mut changed = false;
+                for item in &mut self.items {
+                    if item.group == Some(group) && item.locked != locked {
+                        item.locked = locked;
+                        changed = true;
+                    }
+                }
+                changed
+            }
+        }
+    }
+
+    pub fn elements_in_rect(&self, marquee: Rect) -> Vec<Element> {
+        let mut selected = Vec::new();
+        let mut seen = HashSet::new();
+        for item in &self.items {
+            if !item.visible || item.locked || !item.rect.intersects(marquee) {
+                continue;
+            }
+            for member in self.selection_unit(item.element()) {
+                if !self.is_element_locked(member)
+                    && self.is_element_visible(member)
+                    && seen.insert(member)
+                {
+                    selected.push(member);
+                }
+            }
+        }
+        selected
+    }
+
+    pub fn extract_items(&self, elements: &[Element]) -> Vec<Item> {
+        let wanted: HashSet<_> = elements.iter().copied().collect();
+        let groups: HashSet<_> = self
+            .items
+            .iter()
+            .filter(|item| wanted.contains(&item.element()))
+            .filter_map(|item| item.group)
+            .collect();
+        self.items
+            .iter()
+            .filter(|item| {
+                wanted.contains(&item.element())
+                    || item.group.is_some_and(|group| groups.contains(&group))
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn paste_items(&mut self, items: &[Item], offset: Point) -> Vec<Element> {
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let mut group_counts: BTreeMap<i32, usize> = BTreeMap::new();
+        for item in items {
+            if let Some(group) = item.group {
+                *group_counts.entry(group).or_default() += 1;
+            }
+        }
+        let mut available = self.available_group_ids();
+        let mut mapped_groups = BTreeMap::new();
+        for (old_group, count) in group_counts {
+            if count >= 2
+                && let Some(new_group) = available.next()
+            {
+                mapped_groups.insert(old_group, new_group);
+            }
+        }
+        let screen = self.profile.size();
+        let bounds = items.iter().map(|item| item.rect).reduce(Rect::union);
+        let (dx, dy) = if let Some(bounds) = bounds {
+            let max_dx = (screen.width - bounds.right()).max(-bounds.position.x);
+            let max_dy = (screen.height - bounds.bottom()).max(-bounds.position.y);
+            let min_dx = -bounds.position.x.max(0);
+            let min_dy = -bounds.position.y.max(0);
+            (
+                offset.x.clamp(min_dx.min(max_dx), max_dx),
+                offset.y.clamp(min_dy.min(max_dy), max_dy),
+            )
+        } else {
+            (0, 0)
+        };
+        let mut inserted = Vec::with_capacity(items.len());
+        for item in items {
+            let mut copy = item.clone();
+            copy.group = copy.group.and_then(|g| mapped_groups.get(&g).copied());
+            copy.locked = false;
+            copy.visible = true;
+            copy.rect.position.x = copy.rect.position.x.saturating_add(dx);
+            copy.rect.position.y = copy.rect.position.y.saturating_add(dy);
+            copy.rect = copy.rect.clamped(screen, copy.minimum_size());
+            inserted.push(self.push_item(copy));
+        }
+        inserted
+    }
+
+    pub fn apply_style_snapshot(
+        &mut self,
+        elements: &[Element],
+        snapshot: &BlockStyleSnapshot,
+    ) -> bool {
+        let mut changed = false;
+        for &element in elements {
+            let Some(item) = self.item_mut(element) else {
+                continue;
+            };
+            if item.locked {
+                continue;
+            }
+            let before = item.clone();
+            item.color = snapshot.color;
+            if item.has_font() {
+                if let Some(font) = &snapshot.font
+                    && valid_font_path(font)
+                {
+                    item.font = Some(font.clone());
+                    if let Some(imported) = item.imported.as_mut() {
+                        imported.font = Some(font.clone());
+                    }
+                } else {
+                    item.font = None;
+                }
+            }
+            if item.has_font_size() {
+                item.font_size = snapshot.font_size.map(|s| s.clamp(1, 128));
+            }
+            if item.has_alignment() {
+                if let Some(align) = snapshot.alignment {
+                    item.alignment = Some(align);
+                    if let Some(imported) = item.imported.as_mut() {
+                        imported.alignment = align;
+                    }
+                }
+                if let Some(valign) = snapshot.vertical_alignment {
+                    item.vertical_alignment = Some(valign);
+                    if let Some(imported) = item.imported.as_mut() {
+                        imported.vertical_alignment = valign;
+                    }
+                }
+            }
+            if item.has_block_background() {
+                item.show_background = snapshot.show_background;
+            }
+            if item.has_metric_label() {
+                item.show_metric_label = snapshot.show_metric_label;
+            }
+            if let (Content::Shape(shape, style), Some(src)) =
+                (&mut item.content, snapshot.shape_style)
+            {
+                if shape.supports_fill() {
+                    style.filled = src.filled;
+                }
+                style.line_width = src.line_width.clamp(1, MAX_SHAPE_LINE_WIDTH);
+                style.alpha = src.alpha;
+                style.corner_radius = src.corner_radius.clamp(0, MAX_CORNER_RADIUS);
+            }
+            if matches!(item.content, Content::Metric(_, Presentation::Radial))
+                && let Some(radial) = snapshot.radial
+            {
+                item.options.radial = Some(radial);
+                if let Some(imported) = item.imported.as_mut() {
+                    imported.radial = Some(radial);
+                }
+            }
+            if matches!(item.content, Content::Metric(_, Presentation::History))
+                && let Some(history) = snapshot.history
+            {
+                item.options.history = Some(history);
+                if let Some(imported) = item.imported.as_mut() {
+                    imported.history = Some(history);
+                }
+            }
+            if *item != before {
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn from_project(
@@ -986,6 +1580,11 @@ impl Theme {
                         style = presentation.label(),
                         metric = metric.label()
                     ));
+                }
+                Content::Shape(_, style)
+                    if !(1..=MAX_SHAPE_LINE_WIDTH).contains(&style.line_width) =>
+                {
+                    return Err(tr!(InvalidLineWidth).into());
                 }
                 _ => {}
             }
@@ -1079,6 +1678,21 @@ impl Theme {
         background.custom_name = self.background.take().and_then(|old| old.custom_name);
         self.background = Some(background);
         Ok(())
+    }
+
+    pub fn place_metric_with_style(
+        &mut self,
+        metric: Metric,
+        presentation: Presentation,
+        rect: Rect,
+        color: Color,
+    ) -> Element {
+        let style = if metric.supports(presentation) {
+            presentation
+        } else {
+            Presentation::Value
+        };
+        self.insert(Content::Metric(metric, style), rect, color)
     }
 
     pub fn place_metric(&mut self, metric: Metric, center: Point) -> Element {
@@ -1279,6 +1893,78 @@ impl Theme {
         Ok(())
     }
 
+    pub fn place_shape(
+        &mut self,
+        shape: Shape,
+        center: Point,
+        color: Color,
+        style: ShapeStyle,
+    ) -> Element {
+        let line_width = style.line_width.clamp(1, MAX_SHAPE_LINE_WIDTH);
+        let normalized_style = ShapeStyle {
+            filled: shape.supports_fill() && style.filled,
+            line_width,
+            alpha: style.alpha,
+            corner_radius: style.corner_radius.clamp(0, MAX_CORNER_RADIUS),
+        };
+        let screen = self.profile.size();
+        let mut size = shape.default_size();
+        if shape == Shape::Line {
+            size.height = size.height.max(line_width);
+        }
+        size = Size::new(size.width.min(screen.width), size.height.min(screen.height));
+        self.insert(
+            Content::Shape(shape, normalized_style),
+            Rect::centered(center, size),
+            color,
+        )
+    }
+
+    pub fn set_shape_filled(&mut self, element: Element, filled: bool) -> Result<(), String> {
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Content::Shape(shape, style) = &mut item.content
+            && shape.supports_fill()
+        {
+            style.filled = filled;
+        }
+        Ok(())
+    }
+
+    pub fn set_shape_line_width(&mut self, element: Element, width: i32) -> Result<(), String> {
+        if !(1..=MAX_SHAPE_LINE_WIDTH).contains(&width) {
+            return Err(tr!(InvalidLineWidth).into());
+        }
+        let screen = self.profile.size();
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        let minimum = item.minimum_size();
+        if let Content::Shape(shape, style) = &mut item.content {
+            style.line_width = width;
+            if *shape == Shape::Line {
+                if item.rect.size.width >= item.rect.size.height {
+                    if item.rect.size.height < width {
+                        item.rect.size.height = width;
+                    }
+                } else if item.rect.size.width < width {
+                    item.rect.size.width = width;
+                }
+                item.rect = item.rect.clamped(screen, minimum);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply_defaults(
+        &mut self,
+        element: Element,
+        font: &str,
+        font_size: i32,
+        color: Color,
+    ) {
+        let _ = self.set_font(element, Some(font));
+        let _ = self.set_font_size(element, Some(font_size));
+        let _ = self.apply_color(element, color);
+    }
+
     fn insert(&mut self, content: Content, rect: Rect, color: Color) -> Element {
         let rect = rect.clamped(self.profile.size(), content.minimum_size());
         self.push_item(Item::from_layer(content, rect, color, None))
@@ -1310,12 +1996,12 @@ impl Theme {
         self.items
             .iter()
             .rev()
-            .find(|item| item.rect.contains(point))
+            .find(|item| item.visible && !item.locked && item.rect.contains(point))
             .map(Item::element)
             .or_else(|| {
                 self.background
                     .as_ref()
-                    .filter(|background| background.rect.contains(point))
+                    .filter(|bg| bg.visible && !bg.locked && bg.rect.contains(point))
                     .map(|_| Element::Background)
             })
     }
@@ -1721,6 +2407,9 @@ impl Theme {
     }
 
     pub fn remove(&mut self, element: Element) {
+        if self.is_element_locked(element) {
+            return;
+        }
         match element {
             Element::Background => self.background = None,
             Element::Item(_) => {
@@ -1831,16 +2520,192 @@ impl Theme {
         true
     }
 
+    pub fn set_shape_alpha(&mut self, element: Element, alpha: u8) -> Result<(), String> {
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Content::Shape(_, style) = &mut item.content {
+            style.alpha = alpha;
+        }
+        Ok(())
+    }
+
+    pub fn set_shape_corner_radius(
+        &mut self,
+        element: Element,
+        corner_radius: i32,
+    ) -> Result<(), String> {
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Content::Shape(Shape::Square, style) = &mut item.content {
+            style.corner_radius = corner_radius.clamp(0, MAX_CORNER_RADIUS);
+        }
+        Ok(())
+    }
+
+    pub fn set_backdrop_fill(&mut self, backdrop: BackdropFill) {
+        self.backdrop = backdrop;
+    }
+
+    pub fn set_background_dim(&mut self, dim_opacity: u8) {
+        if let Some(bg) = self.background.as_mut() {
+            bg.dim_opacity = dim_opacity.min(MAX_DIM_OPACITY);
+        }
+    }
+
+    pub fn set_background_blur(&mut self, blur_radius: u8) {
+        if let Some(bg) = self.background.as_mut() {
+            bg.blur_radius = blur_radius.min(MAX_BLUR_RADIUS);
+        }
+    }
+
+    pub fn place_image(
+        &mut self,
+        asset: ImageAsset,
+        center: Point,
+        name: Option<String>,
+    ) -> Element {
+        let screen = self.profile.size();
+        let iw = asset.pixbuf().width().max(1);
+        let ih = asset.pixbuf().height().max(1);
+        let max_w = (screen.width / 2).max(16);
+        let max_h = (screen.height / 2).max(16);
+        let scale = (f64::from(max_w) / f64::from(iw))
+            .min(f64::from(max_h) / f64::from(ih))
+            .min(1.0);
+        let size = Size::new(
+            (f64::from(iw) * scale).round().max(8.0) as i32,
+            (f64::from(ih) * scale).round().max(8.0) as i32,
+        );
+        let rect = Rect::centered(center, size).clamped(screen, Size::new(8, 8));
+        let mut item = Item::from_layer(
+            Content::Image {
+                asset,
+                opacity: 255,
+            },
+            rect,
+            DEFAULT_FOREGROUND,
+            None,
+        );
+        item.aspect_locked = true;
+        item.custom_name = name.filter(|n| valid_label(n));
+        self.push_item(item)
+    }
+
+    pub fn load_image_layer(&mut self, path: &Path, center: Point) -> Result<Element, String> {
+        if !path.is_file() {
+            return Err(tr!(DropSupportedFile).into());
+        }
+        let (_, width, height) = Pixbuf::file_info(path)
+            .filter(|(format, _, _)| {
+                matches!(format.name().as_deref(), Some("png" | "jpeg" | "svg"))
+            })
+            .ok_or(tr!(UnreadableImage))?;
+        let max_side = self
+            .profile
+            .size()
+            .width
+            .max(self.profile.size().height)
+            .min(IMAGE_SIZE);
+        let image = if width.max(height) <= max_side {
+            Pixbuf::from_file(path)
+        } else {
+            Pixbuf::from_file_at_scale(path, max_side, max_side, true)
+        }
+        .map_err(|error| tr!(ReadImageError, error = error))?;
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| valid_label(s));
+        Ok(self.place_image(ImageAsset::from_pixbuf(image), center, name))
+    }
+
+    pub fn set_image_opacity(&mut self, element: Element, opacity: u8) -> Result<(), String> {
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Content::Image { opacity: current, .. } = &mut item.content {
+            *current = opacity;
+        }
+        Ok(())
+    }
+
+    pub fn place_custom_metric(&mut self, sensor: CustomSensor, center: Point) -> Element {
+        let size = match sensor.presentation {
+            Presentation::Value => Size::new(152, 54),
+            Presentation::Bar => Size::new(190, 46),
+            Presentation::Radial => Size::new(112, 112),
+            Presentation::History => Size::new(200, 72),
+        };
+        let screen = self.profile.size();
+        let rect = Rect::centered(
+            center,
+            Size::new(size.width.min(screen.width), size.height.min(screen.height)),
+        );
+        self.insert(Content::CustomMetric(sensor), rect, DEFAULT_FOREGROUND)
+    }
+
+    pub fn set_custom_sensor_name(&mut self, element: Element, name: &str) -> Result<(), String> {
+        let clean = name.trim();
+        if !valid_label(clean) {
+            return Err(tr!(LayerNameLength).into());
+        }
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Content::CustomMetric(sensor) = &mut item.content {
+            sensor.name = clean.to_owned();
+        }
+        Ok(())
+    }
+
+    pub fn set_custom_sensor_sample(
+        &mut self,
+        element: Element,
+        sample: &str,
+    ) -> Result<(), String> {
+        let clean = sample.trim();
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Content::CustomMetric(sensor) = &mut item.content {
+            sensor.sample = clean.to_owned();
+        }
+        Ok(())
+    }
+
+    pub fn set_custom_sensor_presentation(
+        &mut self,
+        element: Element,
+        presentation: Presentation,
+    ) -> Result<(), String> {
+        let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
+        if let Content::CustomMetric(sensor) = &mut item.content {
+            sensor.presentation = presentation;
+        }
+        Ok(())
+    }
+
     pub fn overlaps(&self) -> impl Iterator<Item = (&Item, &Item)> {
         self.items.iter().enumerate().flat_map(|(index, item)| {
             self.items[index + 1..]
                 .iter()
-                .filter(move |other| item.rect.intersects(other.rect))
+                .filter(move |other| {
+                    item.visible
+                        && other.visible
+                        && !matches!(item.content, Content::Shape(..) | Content::Image { .. })
+                        && !matches!(other.content, Content::Shape(..) | Content::Image { .. })
+                        && item.rect.intersects(other.rect)
+                })
                 .map(move |other| (item, other))
         })
     }
 
-    pub fn move_element(&mut self, element: Element, mut rect: Rect) -> Guides {
+    #[cfg(test)]
+    pub fn move_element(&mut self, element: Element, rect: Rect) -> Guides {
+        self.move_element_with_grid(element, rect, None)
+    }
+
+    pub fn move_element_with_grid(
+        &mut self,
+        element: Element,
+        mut rect: Rect,
+        grid_step: Option<i32>,
+    ) -> Guides {
+        if self.is_element_locked(element) {
+            return Guides::default();
+        }
         let (extent, snap_to_items) = if element == Element::Background {
             (self.profile.size(), false)
         } else {
@@ -1849,7 +2714,7 @@ impl Theme {
         let others = || {
             self.items
                 .iter()
-                .filter(|item| snap_to_items && item.element() != element)
+                .filter(|item| snap_to_items && item.visible && item.element() != element)
                 .map(|item| item.rect)
         };
         let (x, snap_x) = snap_axis(
@@ -1857,12 +2722,14 @@ impl Theme {
             rect.size.width,
             extent.width,
             others().flat_map(|other| anchors(other.position.x, other.size.width)),
+            grid_step.filter(|_| element != Element::Background),
         );
         let (y, snap_y) = snap_axis(
             rect.position.y,
             rect.size.height,
             extent.height,
             others().flat_map(|other| anchors(other.position.y, other.size.height)),
+            grid_step.filter(|_| element != Element::Background),
         );
         rect.position = Point { x, y };
         let adjusted = self.set_rect(element, rect);
@@ -1964,6 +2831,12 @@ impl Theme {
     }
 
     pub fn move_group(&mut self, originals: &[(Element, Rect)], mut delta: Point) {
+        if originals
+            .iter()
+            .any(|&(element, _)| self.is_element_locked(element))
+        {
+            return;
+        }
         if let &[(Element::Background, mut rect)] = originals {
             rect.position.x = rect.position.x.saturating_add(delta.x);
             rect.position.y = rect.position.y.saturating_add(delta.y);
@@ -1994,6 +2867,12 @@ impl Theme {
         delta: Point,
         aspect_locked: bool,
     ) {
+        if originals
+            .iter()
+            .any(|&(element, _)| self.is_element_locked(element))
+        {
+            return;
+        }
         let anchor = bounds.position;
         let screen = self.profile.size();
         let width = f64::from(bounds.size.width);
@@ -2033,6 +2912,9 @@ impl Theme {
         delta: Point,
         aspect_locked: bool,
     ) {
+        if self.is_element_locked(element) {
+            return;
+        }
         if element != Element::Background {
             self.resize_group(original, &[(element, original)], delta, aspect_locked);
             return;
@@ -2153,17 +3035,34 @@ fn snap_axis(
     length: i32,
     extent: i32,
     others: impl Iterator<Item = i32>,
+    grid_step: Option<i32>,
 ) -> (i32, Option<i32>) {
     let offsets = [0, length / 2, length];
-    anchors(0, extent)
+    let best_guide = anchors(0, extent)
         .into_iter()
         .chain(others)
         .flat_map(|guide| offsets.map(|offset| (guide - offset, guide)))
         .filter(|(candidate, _)| (candidate - position).abs() <= 5)
-        .min_by_key(|(candidate, _)| (candidate - position).abs())
-        .map_or((position, None), |(candidate, guide)| {
-            (candidate, Some(guide))
-        })
+        .min_by_key(|(candidate, _)| (candidate - position).abs());
+    let best_grid = grid_step.filter(|&step| step > 0).and_then(|step| {
+        [0, length]
+            .into_iter()
+            .map(|offset| {
+                let edge = position + offset;
+                let snapped = (f64::from(edge) / f64::from(step)).round() as i32 * step;
+                (snapped - offset, snapped)
+            })
+            .filter(|(candidate, _)| (candidate - position).abs() <= 5)
+            .min_by_key(|(candidate, _)| (candidate - position).abs())
+    });
+    match (best_guide, best_grid) {
+        (Some(g), Some(gr)) if (gr.0 - position).abs() < (g.0 - position).abs() => {
+            (gr.0, Some(gr.1))
+        }
+        (Some(g), _) => (g.0, Some(g.1)),
+        (None, Some(gr)) => (gr.0, Some(gr.1)),
+        (None, None) => (position, None),
+    }
 }
 
 #[cfg(test)]
@@ -2944,5 +3843,136 @@ mod tests {
         assert_eq!(updated.vertical_alignment(), VerticalAlign::Top);
         assert!(updated.alignment.is_none());
         assert!(updated.vertical_alignment.is_none());
+    }
+
+    #[test]
+    fn apply_defaults_sets_font_size_and_color_on_new_items() {
+        let mut theme = Theme::default();
+        let label = theme.place_label("Bonjour".into(), Point { x: 100, y: 100 });
+        theme.apply_defaults(label, "roboto/Roboto-Bold.ttf", 22, [10, 200, 120]);
+        let item = theme.item(label).unwrap();
+        assert_eq!(item.font(), Some("roboto/Roboto-Bold.ttf"));
+        assert_eq!(item.explicit_font_size(), Some(22));
+        assert_eq!(item.color, [10, 200, 120]);
+
+        let cpu = theme.place_metric(Metric::Cpu, Point { x: 180, y: 180 });
+        theme.apply_defaults(cpu, "jetbrains-mono/JetBrainsMono-Italic.ttf", 18, [255, 80, 40]);
+        let metric_item = theme.item(cpu).unwrap();
+        assert_eq!(
+            metric_item.font(),
+            Some("jetbrains-mono/JetBrainsMono-Italic.ttf")
+        );
+        assert_eq!(metric_item.explicit_font_size(), Some(18));
+        assert_eq!(metric_item.color, [255, 80, 40]);
+    }
+
+    #[test]
+    fn shape_placement_style_updates_and_overlaps() {
+        let mut theme = Theme::default();
+        let square = theme.place_shape(
+            Shape::Square,
+            Point { x: 100, y: 100 },
+            [255, 100, 50],
+            ShapeStyle {
+                filled: true,
+                line_width: 4,
+                ..ShapeStyle::default()
+            },
+        );
+        let circle = theme.place_shape(
+            Shape::Circle,
+            Point { x: 100, y: 100 },
+            [50, 200, 255],
+            ShapeStyle {
+                filled: false,
+                line_width: 6,
+                ..ShapeStyle::default()
+            },
+        );
+        let line = theme.place_shape(
+            Shape::Line,
+            Point { x: 100, y: 100 },
+            [255, 255, 255],
+            ShapeStyle {
+                filled: true,
+                line_width: 2,
+                ..ShapeStyle::default()
+            },
+        );
+        let sq = theme.item(square).unwrap();
+        assert_eq!(sq.color, [255, 100, 50]);
+        assert!(!sq.has_font());
+        assert!(!sq.has_alignment());
+        assert!(sq.has_shape_fill());
+        assert!(!sq.has_shape_line_width());
+        theme.set_shape_filled(square, false).unwrap();
+        assert!(theme.item(square).unwrap().has_shape_line_width());
+
+        let ci = theme.item(circle).unwrap();
+        assert!(ci.has_shape_fill());
+        assert!(ci.has_shape_line_width());
+
+        let li = theme.item(line).unwrap();
+        assert_eq!(
+            li.content,
+            Content::Shape(
+                Shape::Line,
+                ShapeStyle {
+                    filled: false,
+                    line_width: 2,
+                    ..ShapeStyle::default()
+                }
+            )
+        );
+        assert!(!li.has_shape_fill());
+        assert!(li.has_shape_line_width());
+        assert!(theme.set_shape_line_width(line, 0).is_err());
+        assert!(
+            theme
+                .set_shape_line_width(line, MAX_SHAPE_LINE_WIDTH + 1)
+                .is_err()
+        );
+        theme.set_shape_line_width(line, 20).unwrap();
+        assert_eq!(theme.item(line).unwrap().rect.size.height, 20);
+
+        let label = theme.place_label("CPU".into(), Point { x: 100, y: 100 });
+        assert_eq!(theme.overlaps().count(), 0);
+        let cpu = theme.place_metric(Metric::Cpu, Point { x: 100, y: 100 });
+        assert_eq!(theme.overlaps().count(), 1);
+        let (first, second) = theme.overlaps().next().unwrap();
+        assert_eq!(first.element(), label);
+        assert_eq!(second.element(), cpu);
+    }
+
+    #[test]
+    fn visibility_locking_grid_snap_marquee_paste_and_style_snapshot() {
+        let mut theme = Theme::default();
+        let a = theme.place_label("A".into(), Point { x: 80, y: 80 });
+        let b = theme.place_label("B".into(), Point { x: 80, y: 80 });
+        assert_eq!(theme.overlaps().count(), 1);
+        assert!(theme.set_layer_visible(Layer::Item(a), false));
+        assert_eq!(theme.overlaps().count(), 0);
+        assert_eq!(theme.element_at(Point { x: 80, y: 80 }), Some(b));
+        assert!(theme.set_layer_locked(Layer::Item(b), true));
+        assert_eq!(theme.element_at(Point { x: 80, y: 80 }), None);
+        assert!(theme.elements_in_rect(Rect::new(0, 0, 320, 480)).is_empty());
+
+        assert!(theme.set_layer_visible(Layer::Item(a), true));
+        assert!(theme.set_layer_locked(Layer::Item(b), false));
+        let rect = theme.rect(a).unwrap();
+        let moved = Rect::new(19, 13, rect.size.width, rect.size.height);
+        let guides = theme.move_element_with_grid(a, moved, Some(16));
+        assert_eq!(guides.x, Some(16));
+        assert_eq!(guides.y, Some(16));
+
+        let extracted = theme.extract_items(&[a]);
+        let pasted = theme.paste_items(&extracted, Point { x: 10, y: 10 });
+        assert_eq!(pasted.len(), 1);
+        assert_ne!(pasted[0], a);
+
+        theme.apply_color(a, [12, 34, 56]).unwrap();
+        let snap = theme.item(a).unwrap().style_snapshot();
+        assert!(theme.apply_style_snapshot(&pasted, &snap));
+        assert_eq!(theme.item(pasted[0]).unwrap().color, [12, 34, 56]);
     }
 }

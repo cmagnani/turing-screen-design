@@ -2,16 +2,14 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use cairo::{Context, Format, ImageSurface};
-use gtk::gdk::prelude::*;
 use gtk::gdk_pixbuf::Pixbuf;
 use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::i18n::tr;
 use crate::theme::{
-    Background, Color, Content, DEFAULT_FOREGROUND, HistoryStyle, ImportedStyle, Item, Metric,
-    Presentation, Profile, RadialStyle, Rect, Size, TextAlign, Theme, VerticalAlign,
-    valid_font_path,
+    Background, Color, Content, CustomSensor, DEFAULT_FOREGROUND, HistoryStyle, ImageAsset,
+    ImportedStyle, Item, Metric, Presentation, Profile, RadialStyle, Rect, Size, TextAlign, Theme,
+    VerticalAlign, valid_font_path, valid_label,
 };
 
 pub struct ImportedTheme {
@@ -47,7 +45,7 @@ pub fn load(path: &Path) -> Result<ImportedTheme, String> {
     let assets = path.parent().unwrap_or_else(|| Path::new("."));
     if let Some(project) = crate::export::restore_editable_project(&source, assets) {
         return Ok(ImportedTheme {
-            name: project.name(),
+            name: project.name().or_else(|| infer_theme_name(&path)),
             theme: project.theme,
             skipped: 0,
         });
@@ -57,7 +55,27 @@ pub fn load(path: &Path) -> Result<ImportedTheme, String> {
     let [root] = documents.as_slice() else {
         return Err(tr!(SingleThemeYaml).into());
     };
-    convert(root, assets)
+    let mut imported = convert(root, assets)?;
+    imported.name = infer_theme_name(&path);
+    Ok(imported)
+}
+
+fn infer_theme_name(path: &Path) -> Option<String> {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let stem = resolved
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned());
+    if stem
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("theme"))
+        && let Some(parent_name) = resolved
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| crate::project::sanitize_name(&name.to_string_lossy()))
+    {
+        return Some(parent_name);
+    }
+    stem.and_then(|s| crate::project::sanitize_name(&s))
 }
 
 fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
@@ -87,8 +105,9 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     })?;
     let screen = profile.size();
     let mut skipped = 0;
-    let background = import_background(&root["static_images"], assets, screen, &mut skipped)?;
     let mut items = Vec::new();
+    let background =
+        import_static_images(&root["static_images"], assets, screen, &mut items, &mut skipped)?;
     if let Some(labels) = root["static_text"].as_hash() {
         for entry in labels.values() {
             if let Some(item) = import_label(entry, screen) {
@@ -142,6 +161,34 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
         items.push(item);
         remaining -= 1;
     }
+    if let Some(custom) = stats["CUSTOM"].as_hash() {
+        for (name_node, node) in custom {
+            let Some(name) = name_node.as_str().filter(|n| valid_label(n)) else {
+                continue;
+            };
+            let interval = positive(node, "INTERVAL");
+            for (style, key) in [
+                (Presentation::Value, "TEXT"),
+                (Presentation::Bar, "GRAPH"),
+                (Presentation::Radial, "RADIAL"),
+                (Presentation::History, "LINE_GRAPH"),
+            ] {
+                let entry = &node[key];
+                if enabled(entry)
+                    && let Some(mut item) =
+                        import_measure(entry, screen, Metric::Cpu, style, interval)
+                {
+                    item.content = Content::CustomMetric(CustomSensor {
+                        name: name.to_owned(),
+                        presentation: style,
+                        sample: "42".into(),
+                    });
+                    items.push(item);
+                    remaining = remaining.saturating_sub(1);
+                }
+            }
+        }
+    }
     skipped += remaining;
     if background.is_none() && items.is_empty() && skipped > 0 {
         return Err(tr!(NothingImported).into());
@@ -154,10 +201,11 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     })
 }
 
-fn import_background(
+fn import_static_images(
     images: &Yaml,
     directory: &Path,
     screen: Size,
+    items: &mut Vec<Item>,
     skipped: &mut usize,
 ) -> Result<Option<Background>, String> {
     let Some(images) = images.as_hash().filter(|images| !images.is_empty()) else {
@@ -166,35 +214,68 @@ fn import_background(
     let root = directory
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    let surface = ImageSurface::create(Format::ARgb32, screen.width, screen.height)
-        .map_err(|error| error.to_string())?;
-    let context = Context::new(&surface).map_err(|error| error.to_string())?;
-    let mut painted = false;
-    for entry in images.values() {
+    let mut background: Option<Background> = None;
+    let mut surface_entries: Vec<(Pixbuf, Rect, Option<String>)> = Vec::new();
+    for (key, entry) in images {
         let Some((image, rect)) = read_asset(entry, &root, screen) else {
             *skipped += 1;
             continue;
         };
-        context.save().map_err(|error| error.to_string())?;
-        context.translate(f64::from(rect.position.x), f64::from(rect.position.y));
-        context.scale(
-            f64::from(rect.size.width) / f64::from(image.width()),
-            f64::from(rect.size.height) / f64::from(image.height()),
-        );
-        context.set_source_pixbuf(&image, 0.0, 0.0);
-        context.paint().map_err(|error| error.to_string())?;
-        context.restore().map_err(|error| error.to_string())?;
-        painted = true;
+        let name = key.as_str().map(str::to_owned).filter(|n| valid_label(n));
+        if background.is_none()
+            && rect.position.x == 0
+            && rect.position.y == 0
+            && rect.size == screen
+        {
+            let mut bg = Background::new(image, rect);
+            bg.custom_name = name;
+            background = Some(bg);
+        } else {
+            surface_entries.push((image, rect, name));
+        }
     }
-    if !painted {
+    if background.is_some() {
+        for (image, rect, name) in surface_entries {
+            let mut item = Item::from_layer(
+                Content::Image {
+                    asset: ImageAsset::from_pixbuf(image),
+                    opacity: 255,
+                },
+                rect,
+                DEFAULT_FOREGROUND,
+                None,
+            );
+            item.aspect_locked = true;
+            item.custom_name = name;
+            items.push(item);
+        }
+        return Ok(background);
+    }
+    if surface_entries.is_empty() {
         return Ok(None);
     }
-    let image = gtk::gdk::pixbuf_get_from_surface(&surface, 0, 0, screen.width, screen.height)
-        .ok_or(tr!(ComposeImagesFailed))?;
-    Ok(Some(Background::new(
-        image,
-        Rect::new(0, 0, screen.width, screen.height),
-    )))
+    if surface_entries.len() == 1 {
+        let (image, rect, name) = surface_entries.remove(0);
+        let mut bg = Background::new(image, rect);
+        bg.custom_name = name;
+        return Ok(Some(bg));
+    }
+    // Keep non-fullscreen static images as separate editable layers when no full background exists.
+    for (image, rect, name) in surface_entries {
+        let mut item = Item::from_layer(
+            Content::Image {
+                asset: ImageAsset::from_pixbuf(image),
+                opacity: 255,
+            },
+            rect,
+            DEFAULT_FOREGROUND,
+            None,
+        );
+        item.aspect_locked = true;
+        item.custom_name = name;
+        items.push(item);
+    }
+    Ok(None)
 }
 
 fn read_asset(entry: &Yaml, root: &Path, screen: Size) -> Option<(Pixbuf, Rect)> {
@@ -909,5 +990,127 @@ static_text:
         assert!(out.contains("ANCHOR: lt\n"));
         assert!(out.contains("ALIGN: right\n"));
         assert!(out.contains("ANCHOR: rb\n"));
+    }
+
+    #[test]
+    fn infers_theme_name_from_folder_file_or_editable_export() {
+        use std::fs;
+        use crate::theme::Theme;
+
+        let minimal_yaml = r#"
+display:
+  DISPLAY_SIZE: 3.5"
+  DISPLAY_ORIENTATION: landscape
+static_text:
+  TITLE:
+    TEXT: Hello
+    X: 10
+    Y: 10
+    WIDTH: 80
+    HEIGHT: 24
+    FONT_SIZE: 14
+"#;
+        let root = tempfile::tempdir().unwrap();
+
+        let folder = root.path().join("MyTheme");
+        fs::create_dir_all(&folder).unwrap();
+        let theme_yaml = folder.join("theme.yaml");
+        fs::write(&theme_yaml, minimal_yaml).unwrap();
+        assert_eq!(load(&theme_yaml).unwrap().name.as_deref(), Some("MyTheme"));
+        assert_eq!(load(&folder).unwrap().name.as_deref(), Some("MyTheme"));
+
+        let custom_yaml = root.path().join("CustomName.yaml");
+        fs::write(&custom_yaml, minimal_yaml).unwrap();
+        assert_eq!(
+            load(&custom_yaml).unwrap().name.as_deref(),
+            Some("CustomName")
+        );
+
+        let mut theme = Theme::default();
+        theme.place_label("Export".into(), crate::theme::Point { x: 20, y: 20 });
+        let exported = crate::export::export(&theme, root.path(), None).unwrap();
+        let renamed_export = root.path().join("ExportedFolder");
+        fs::rename(&exported, &renamed_export).unwrap();
+        assert!(
+            !fs::read_to_string(renamed_export.join("theme.turing-project"))
+                .unwrap()
+                .contains("Nom=")
+        );
+        assert_eq!(
+            load(&renamed_export).unwrap().name.as_deref(),
+            Some("ExportedFolder")
+        );
+    }
+
+    #[test]
+    fn imports_swap_custom_sensors_and_multiple_static_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let bg = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 480, 320)
+            .unwrap();
+        bg.fill(0x1018_28ff);
+        bg.savev(dir.path().join("bg.png"), "png", &[]).unwrap();
+        let badge =
+            gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, true, 8, 32, 32)
+                .unwrap();
+        badge.fill(0x00ff_88ff);
+        badge.savev(dir.path().join("badge.png"), "png", &[]).unwrap();
+
+        let yaml = r#"
+display:
+  DISPLAY_SIZE: 3.5"
+  DISPLAY_ORIENTATION: landscape
+static_images:
+  BG:
+    PATH: bg.png
+    X: 0
+    Y: 0
+    WIDTH: 480
+    HEIGHT: 320
+  LOGO:
+    PATH: badge.png
+    X: 16
+    Y: 16
+    WIDTH: 32
+    HEIGHT: 32
+STATS:
+  MEMORY:
+    INTERVAL: 2
+    SWAP:
+      PERCENT_TEXT:
+        SHOW: true
+        X: 100
+        Y: 100
+        WIDTH: 80
+        HEIGHT: 24
+        FONT_SIZE: 16
+  CUSTOM:
+    MyPower:
+      INTERVAL: 3
+      TEXT:
+        SHOW: true
+        X: 200
+        Y: 100
+        WIDTH: 80
+        HEIGHT: 24
+        FONT_SIZE: 16
+"#;
+        let docs = YamlLoader::load_from_str(yaml).unwrap();
+        let imported = convert(&docs[0], dir.path()).unwrap();
+        assert_eq!(imported.skipped, 0);
+        assert!(imported.theme.background.is_some());
+        assert!(imported
+            .theme
+            .items
+            .iter()
+            .any(|i| matches!(i.content, Content::Image { .. })));
+        assert!(imported
+            .theme
+            .items
+            .iter()
+            .any(|i| matches!(i.content, Content::Metric(Metric::SwapPercent, Presentation::Value))));
+        assert!(imported.theme.items.iter().any(|i| matches!(
+            &i.content,
+            Content::CustomMetric(s) if s.name == "MyPower" && s.presentation == Presentation::Value
+        )));
     }
 }

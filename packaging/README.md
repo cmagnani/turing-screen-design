@@ -4,10 +4,10 @@ Les fichiers prêts à distribuer se trouvent dans `dist/`. Ils utilisent le mê
 
 | Système | Fichier | Installation |
 | --- | --- | --- |
-| Debian, Ubuntu, Linux Mint et dérivées | `.deb` | `sudo apt install ./turing-screen-design_0.2.0-1_amd64.deb` |
-| Fedora | `.rpm` | `sudo dnf install ./turing-screen-design-0.2.0-1.x86_64.rpm` |
-| openSUSE | `.rpm` | `sudo zypper install ./turing-screen-design-0.2.0-1.x86_64.rpm` |
-| Arch Linux, Manjaro et dérivées | `.pkg.tar.zst` | `sudo pacman -U ./turing-screen-design-0.2.0-1-x86_64.pkg.tar.zst` |
+| Debian, Ubuntu, Linux Mint et dérivées | `.deb` | `sudo apt install ./turing-screen-design_0.3.0-1_amd64.deb` |
+| Fedora | `.rpm` | `sudo dnf install ./turing-screen-design-0.3.0-1.x86_64.rpm` |
+| openSUSE | `.rpm` | `sudo zypper install ./turing-screen-design-0.3.0-1.x86_64.rpm` |
+| Arch Linux, Manjaro et dérivées | `.pkg.tar.zst` | `sudo pacman -U ./turing-screen-design-0.3.0-1-x86_64.pkg.tar.zst` |
 | Autres distributions x86-64 avec des bibliothèques compatibles | `.tgz` | Extrais l’archive et lance `./usr/bin/turing-screen-design` depuis le dossier extrait. |
 
 Les paquets installent une entrée **Turing Screen Design** dans le menu des applications. L’archive inclut un fichier `INSTALL.md` pour lancer le binaire sans installation système. Pour publier une version sur GitHub, joins les quatre fichiers et `SHA256SUMS` à la release.

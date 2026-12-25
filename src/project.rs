@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,14 +9,16 @@ use gtk::{gio, glib};
 
 use crate::i18n::tr;
 use crate::theme::{
-    Background, Content, HistoryStyle, IMAGE_SIZE, ImportedStyle, Item, Metric, Presentation,
-    Profile, RadialStyle, Rect, TextAlign, Theme, VerticalAlign, valid_label,
+    BackdropFill, Background, Content, CustomSensor, DEFAULT_SHAPE_LINE_WIDTH, HistoryStyle,
+    IMAGE_SIZE, ImageAsset, ImportedStyle, Item, MAX_BLUR_RADIUS, MAX_CORNER_RADIUS,
+    MAX_DIM_OPACITY, Metric, Presentation, Profile, RadialStyle, Rect, Shape, ShapeStyle,
+    TextAlign, Theme, VerticalAlign, valid_label,
 };
 
 pub const EXTENSION: &str = "turing-project";
 const VERSION: i32 = 1;
-// Includes a 1920 × 1920 RGBA PNG encoded in base64, plus the layer data.
-const MAX_MIB: usize = 24;
+// Includes a 1920 × 1920 RGBA PNG background plus optional image layers encoded in base64.
+const MAX_MIB: usize = 48;
 const MAX_BYTES: usize = MAX_MIB * 1024 * 1024;
 const UNDO_STEPS: usize = 50;
 const PROJECT_GROUP: &str = "Projet";
@@ -30,6 +32,25 @@ const SHOW_BACKGROUND_KEY: &str = "Fond visible";
 const SHOW_LABEL_KEY: &str = "Libellé visible";
 const VERTICAL_ALIGN_KEY: &str = "Alignement vertical";
 const UNLOCKED_GROUPS_KEY: &str = "Groupes aux proportions libres";
+const SHAPE_KEY: &str = "Forme";
+const SHAPE_FILLED_KEY: &str = "Rempli";
+const SHAPE_LINE_WIDTH_KEY: &str = "Épaisseur";
+const SHAPE_ALPHA_KEY: &str = "Opacité";
+const SHAPE_CORNER_RADIUS_KEY: &str = "Arrondi";
+const BACKDROP_TYPE_KEY: &str = "Fond type";
+const BACKDROP_COLOR1_KEY: &str = "Fond couleur 1";
+const BACKDROP_COLOR2_KEY: &str = "Fond couleur 2";
+const BACKDROP_ANGLE_KEY: &str = "Fond angle";
+const BACKGROUND_DIM_KEY: &str = "Assombrissement";
+const BACKGROUND_BLUR_KEY: &str = "Flou";
+const VISIBLE_KEY: &str = "Visible";
+const LOCKED_KEY: &str = "Verrouillé";
+const METRIC_LABEL_TEXT_KEY: &str = "Texte libellé mesure";
+const METRIC_LABEL_COLOR_KEY: &str = "Couleur libellé mesure";
+const BLOCK_BG_COLOR_KEY: &str = "Couleur fond bloc";
+const BAR_OUTLINE_KEY: &str = "Contour barre";
+const BAR_TRACK_COLOR_KEY: &str = "Couleur piste barre";
+const CLIPBOARD_PREFIX: &str = "TURING-DESIGN-CLIPBOARD-V1\n";
 
 pub fn directory() -> PathBuf {
     glib::user_data_dir()
@@ -58,9 +79,11 @@ pub struct Project {
     pub theme: Theme,
     name: Option<String>,
     history: VecDeque<Theme>,
+    redo_history: VecDeque<Theme>,
     location: Option<Location>,
     dirty: bool,
     encoded_background: Option<(Pixbuf, glib::GString)>,
+    encoded_images: HashMap<String, glib::GString>,
 }
 
 pub struct Saved {
@@ -81,6 +104,16 @@ impl Project {
             dirty: true,
             ..Self::default()
         }
+    }
+
+    pub fn from_imported(theme: Theme, name: Option<String>) -> Self {
+        let mut project = Self {
+            theme,
+            dirty: false,
+            ..Self::default()
+        };
+        project.set_name(name);
+        project
     }
 
     pub fn change(&mut self, change: impl FnOnce(&mut Theme)) {
@@ -109,6 +142,7 @@ impl Project {
                 self.history.pop_front();
             }
             self.history.push_back(before);
+            self.redo_history.clear();
             self.dirty = true;
         }
     }
@@ -117,11 +151,32 @@ impl Project {
         !self.history.is_empty()
     }
 
+    pub fn can_redo(&self) -> bool {
+        !self.redo_history.is_empty()
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(previous) = self.history.pop_back() else {
             return false;
         };
-        self.theme = previous;
+        if self.redo_history.len() == UNDO_STEPS {
+            self.redo_history.pop_front();
+        }
+        let current = std::mem::replace(&mut self.theme, previous);
+        self.redo_history.push_back(current);
+        self.dirty = true;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo_history.pop_back() else {
+            return false;
+        };
+        if self.history.len() == UNDO_STEPS {
+            self.history.pop_front();
+        }
+        let current = std::mem::replace(&mut self.theme, next);
+        self.history.push_back(current);
         self.dirty = true;
         true
     }
@@ -146,6 +201,10 @@ impl Project {
 
     pub fn is_dirty(&self) -> bool {
         self.dirty
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.dirty || (self.location.is_none() && !self.theme.is_empty())
     }
 
     pub fn rename(&mut self, directory: &Path, new_name: &str) -> io::Result<PathBuf> {
@@ -242,6 +301,40 @@ impl Project {
         }
     }
 
+    pub fn save_as(&mut self, directory: &Path, new_name: &str) -> io::Result<PathBuf> {
+        let clean = validate_project_name(new_name)?;
+        fs::create_dir_all(directory)?;
+        let target = directory.join(format!("{clean}.{EXTENSION}"));
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                tr!(ProjectNameExists),
+            ));
+        }
+        let previous_name = self.name.replace(clean);
+        let contents = match self.encode() {
+            Ok(contents) => contents,
+            Err(error) => {
+                self.name = previous_name;
+                return Err(error);
+            }
+        };
+        let etag = match write_atomic(&target, &contents) {
+            Ok(etag) => etag,
+            Err(error) => {
+                self.name = previous_name;
+                return Err(error);
+            }
+        };
+        self.location = Some(Location {
+            path: target.clone(),
+            etag,
+            contents,
+        });
+        self.dirty = false;
+        Ok(target)
+    }
+
     pub fn open(path: &Path) -> io::Result<Self> {
         Self::open_with_checksum(path, None)
     }
@@ -281,10 +374,13 @@ impl Project {
         }
         let mut project = Self::decode(text)?;
         let exported = crate::export::is_exported_project(&path);
-        if project.name.is_none() && !exported {
-            project.name = path
-                .file_stem()
-                .and_then(|stem| validate_project_name(&stem.to_string_lossy()).ok());
+        if project.name.is_none() {
+            let inferred = if exported {
+                path.parent().and_then(Path::file_name)
+            } else {
+                path.file_stem()
+            };
+            project.name = inferred.and_then(|name| sanitize_name(&name.to_string_lossy()));
         }
         project.location = (!exported).then(|| Location {
             path,
@@ -295,7 +391,7 @@ impl Project {
     }
 
     pub fn save(&mut self, directory: &Path) -> io::Result<Option<Saved>> {
-        if !self.dirty {
+        if !self.can_save() {
             return Ok(None);
         }
         let mut copied = false;
@@ -417,6 +513,48 @@ impl Project {
         for (group, name) in self.theme.named_groups() {
             file.set_string(GROUP_NAMES_GROUP, &group.to_string(), name);
         }
+        if self.theme.backdrop != BackdropFill::default() {
+            match self.theme.backdrop {
+                BackdropFill::Solid([r, g, b]) => {
+                    file.set_string(PROJECT_GROUP, BACKDROP_TYPE_KEY, "uni");
+                    file.set_value(PROJECT_GROUP, BACKDROP_COLOR1_KEY, &format!("{r};{g};{b};"));
+                }
+                BackdropFill::LinearGradient {
+                    start: [r1, g1, b1],
+                    end: [r2, g2, b2],
+                    angle,
+                } => {
+                    file.set_string(PROJECT_GROUP, BACKDROP_TYPE_KEY, "lineaire");
+                    file.set_value(
+                        PROJECT_GROUP,
+                        BACKDROP_COLOR1_KEY,
+                        &format!("{r1};{g1};{b1};"),
+                    );
+                    file.set_value(
+                        PROJECT_GROUP,
+                        BACKDROP_COLOR2_KEY,
+                        &format!("{r2};{g2};{b2};"),
+                    );
+                    file.set_integer(PROJECT_GROUP, BACKDROP_ANGLE_KEY, angle);
+                }
+                BackdropFill::RadialGradient {
+                    inner: [r1, g1, b1],
+                    outer: [r2, g2, b2],
+                } => {
+                    file.set_string(PROJECT_GROUP, BACKDROP_TYPE_KEY, "radial");
+                    file.set_value(
+                        PROJECT_GROUP,
+                        BACKDROP_COLOR1_KEY,
+                        &format!("{r1};{g1};{b1};"),
+                    );
+                    file.set_value(
+                        PROJECT_GROUP,
+                        BACKDROP_COLOR2_KEY,
+                        &format!("{r2};{g2};{b2};"),
+                    );
+                }
+            }
+        }
         if let Some(background) = &self.theme.background {
             if self
                 .encoded_background
@@ -437,120 +575,32 @@ impl Project {
             if !background.aspect_locked {
                 file.set_boolean(IMAGE_GROUP, ASPECT_KEY, false);
             }
+            if !background.visible {
+                file.set_boolean(IMAGE_GROUP, VISIBLE_KEY, false);
+            }
+            if background.locked {
+                file.set_boolean(IMAGE_GROUP, LOCKED_KEY, true);
+            }
+            if background.dim_opacity > 0 {
+                file.set_integer(
+                    IMAGE_GROUP,
+                    BACKGROUND_DIM_KEY,
+                    i32::from(background.dim_opacity),
+                );
+            }
+            if background.blur_radius > 0 {
+                file.set_integer(
+                    IMAGE_GROUP,
+                    BACKGROUND_BLUR_KEY,
+                    i32::from(background.blur_radius),
+                );
+            }
         } else {
             self.encoded_background = None;
         }
         for (index, item) in self.theme.items.iter().enumerate() {
             let group = format!("Calque {index}");
-            write_rect(&file, &group, item.rect);
-            if let Some(name) = &item.custom_name {
-                file.set_string(&group, LAYER_NAME_KEY, name);
-            }
-            if let Some(id) = item.group {
-                file.set_integer(&group, ITEM_GROUP_KEY, id);
-            }
-            if item.aspect_locked {
-                file.set_boolean(&group, ASPECT_KEY, true);
-            }
-            if !item.show_background {
-                file.set_boolean(&group, SHOW_BACKGROUND_KEY, false);
-            }
-            if !item.show_metric_label {
-                file.set_boolean(&group, SHOW_LABEL_KEY, false);
-            }
-            let [r, g, b] = item.color;
-            file.set_value(&group, "Couleur", &format!("{r};{g};{b};"));
-            if let Some(style) = &item.imported {
-                file.set_boolean(&group, "Importé", true);
-                if let Some(font) = item.font_size.or(style.font_size) {
-                    file.set_integer(&group, "Police", font);
-                }
-                if let Some((min, max)) = style.range {
-                    file.set_double(&group, "Minimum", min);
-                    file.set_double(&group, "Maximum", max);
-                }
-                if let Some([r, g, b]) = style.background {
-                    file.set_value(&group, "Fond importé", &format!("{r};{g};{b};"));
-                }
-                file.set_string(&group, "Alignement", item.alignment().name());
-                let vertical = item.vertical_alignment();
-                if vertical != VerticalAlign::Middle {
-                    file.set_string(&group, VERTICAL_ALIGN_KEY, vertical.name());
-                }
-                if let Some(interval) = style.interval {
-                    file.set_integer(&group, "Intervalle", interval);
-                }
-                if let Some(format) = &style.format {
-                    file.set_string(&group, "Format", format);
-                }
-                if let Some(show_unit) = style.show_unit {
-                    file.set_boolean(&group, "Unité visible", show_unit);
-                }
-                if let Some(font) = item.font() {
-                    file.set_string(&group, "Police fichier", font);
-                }
-                if let Some(axis_font) = &style.axis_font {
-                    file.set_string(&group, "Police des axes fichier", axis_font);
-                }
-                if let Some(radial) = style.radial {
-                    file.set_integer(&group, "Angle début", radial.angle_start);
-                    file.set_integer(&group, "Angle fin", radial.angle_end);
-                    file.set_integer(&group, "Séparation radiale", radial.angle_sep);
-                    file.set_boolean(&group, "Sens horaire", radial.clockwise);
-                    file.set_boolean(&group, "Texte radial", radial.show_text);
-                    if let Some(width) = radial.width {
-                        file.set_integer(&group, "Épaisseur radiale", width);
-                    }
-                    if let Some([r, g, b]) = radial.bar_background {
-                        file.set_value(&group, "Fond radial", &format!("{r};{g};{b};"));
-                    }
-                    if let Some([r, g, b]) = radial.font_color {
-                        file.set_value(&group, "Couleur texte radial", &format!("{r};{g};{b};"));
-                    }
-                }
-                if let Some(history) = style.history {
-                    file.set_integer(&group, "Historique", history.length);
-                    file.set_boolean(&group, "Échelle automatique", history.autoscale);
-                    file.set_integer(&group, "Police des axes", history.axis_font_size);
-                    file.set_integer(&group, "Épaisseur du tracé", history.line_width);
-                    if let Some([r, g, b]) = history.axis_color {
-                        file.set_value(&group, "Axes", &format!("{r};{g};{b};"));
-                    }
-                }
-            } else {
-                if let Some(font) = &item.font {
-                    file.set_string(&group, "Police fichier", font);
-                }
-                if let Some(size) = item.font_size {
-                    file.set_integer(&group, "Police", size);
-                }
-                if let Some(alignment) = item.alignment {
-                    file.set_string(&group, "Alignement", alignment.name());
-                }
-                if let Some(vertical) = item.vertical_alignment {
-                    file.set_string(&group, VERTICAL_ALIGN_KEY, vertical.name());
-                }
-            }
-            match &item.content {
-                Content::Label(text) => {
-                    file.set_string(&group, "Type", "texte");
-                    file.set_string(&group, "Texte", text);
-                }
-                Content::Metric(metric, presentation) => {
-                    file.set_string(&group, "Type", "mesure");
-                    file.set_string(&group, "Mesure", metric.project_key());
-                    file.set_string(
-                        &group,
-                        "Style",
-                        match presentation {
-                            Presentation::Value => "valeur",
-                            Presentation::Bar => "barre",
-                            Presentation::Radial => "cercle",
-                            Presentation::History => "courbe",
-                        },
-                    );
-                }
-            }
+            write_item_group(&file, &group, item, &mut self.encoded_images)?;
         }
         let data = file.to_data();
         if data.len() > MAX_BYTES {
@@ -596,6 +646,16 @@ impl Project {
             encoded_background = Some((image.clone(), encoded));
             let mut background = Background::new(image, read_rect(&file, IMAGE_GROUP)?);
             background.aspect_locked = read_aspect_lock(&file, IMAGE_GROUP)?.unwrap_or(true);
+            background.visible = file.boolean(IMAGE_GROUP, VISIBLE_KEY).unwrap_or(true);
+            background.locked = file.boolean(IMAGE_GROUP, LOCKED_KEY).unwrap_or(false);
+            background.dim_opacity = file
+                .integer(IMAGE_GROUP, BACKGROUND_DIM_KEY)
+                .ok()
+                .map_or(0, |v| v.clamp(0, i32::from(MAX_DIM_OPACITY)) as u8);
+            background.blur_radius = file
+                .integer(IMAGE_GROUP, BACKGROUND_BLUR_KEY)
+                .ok()
+                .map_or(0, |v| v.clamp(0, i32::from(MAX_BLUR_RADIUS)) as u8);
             background.custom_name = read_layer_name(&file, IMAGE_GROUP, LAYER_NAME_KEY)?;
             Some(background)
         } else {
@@ -604,189 +664,35 @@ impl Project {
         let mut layers = Vec::with_capacity(count);
         for index in 0..count {
             let group = format!("Calque {index}");
-            let kind = file.string(&group, "Type").map_err(io::Error::other)?;
-            let content = match kind.as_str() {
-                "texte" => Content::Label(
-                    file.string(&group, "Texte")
-                        .map_err(io::Error::other)?
-                        .into(),
-                ),
-                "mesure" => {
-                    let label = file.string(&group, "Mesure").map_err(io::Error::other)?;
-                    let metric = Metric::ALL
-                        .into_iter()
-                        .find(|metric| metric.project_key() == label.as_str())
-                        .ok_or_else(|| invalid(tr!(UnknownMetric)))?;
-                    let style = match file
-                        .string(&group, "Style")
-                        .map_err(io::Error::other)?
-                        .as_str()
-                    {
-                        "valeur" => Presentation::Value,
-                        "barre" => Presentation::Bar,
-                        "cercle" => Presentation::Radial,
-                        "courbe" => Presentation::History,
-                        _ => return Err(invalid(tr!(UnknownMetricStyle))),
-                    };
-                    Content::Metric(metric, style)
-                }
-                _ => return Err(invalid(tr!(UnknownLayerType))),
-            };
-            let color = read_color(&file, &group, "Couleur")?;
-            let imported = if file.has_key(&group, "Importé").map_err(io::Error::other)?
-                && file.boolean(&group, "Importé").map_err(io::Error::other)?
-            {
-                let font_size = if file.has_key(&group, "Police").map_err(io::Error::other)? {
-                    Some(integer(&file, &group, "Police")?)
-                } else {
-                    None
-                };
-                let range = if file.has_key(&group, "Minimum").map_err(io::Error::other)? {
-                    Some((
-                        file.double(&group, "Minimum").map_err(io::Error::other)?,
-                        file.double(&group, "Maximum").map_err(io::Error::other)?,
-                    ))
-                } else {
-                    None
-                };
-                let background = if file
-                    .has_key(&group, "Fond importé")
-                    .map_err(io::Error::other)?
-                {
-                    Some(read_color(&file, &group, "Fond importé")?)
-                } else {
-                    None
-                };
-                let interval = file
-                    .integer(&group, "Intervalle")
-                    .ok()
-                    .filter(|&value| value > 0);
-                let format = file.string(&group, "Format").ok().map(String::from);
-                let show_unit = file.has_key(&group, "Unité visible").map_err(io::Error::other)?
-                    .then(|| file.boolean(&group, "Unité visible").map_err(io::Error::other))
-                    .transpose()?;
-                let font = file.has_key(&group, "Police fichier").map_err(io::Error::other)?
-                    .then(|| file.string(&group, "Police fichier").map_err(io::Error::other).map(String::from))
-                    .transpose()?;
-                let axis_font = file.has_key(&group, "Police des axes fichier").map_err(io::Error::other)?
-                    .then(|| file.string(&group, "Police des axes fichier").map_err(io::Error::other).map(String::from))
-                    .transpose()?;
-                let radial = if file.has_key(&group, "Angle début").map_err(io::Error::other)? {
-                    let width = file.has_key(&group, "Épaisseur radiale").map_err(io::Error::other)?
-                        .then(|| integer(&file, &group, "Épaisseur radiale"))
-                        .transpose()?;
-                    let bar_background = file.has_key(&group, "Fond radial").map_err(io::Error::other)?
-                        .then(|| read_color(&file, &group, "Fond radial"))
-                        .transpose()?;
-                    let font_color = file.has_key(&group, "Couleur texte radial").map_err(io::Error::other)?
-                        .then(|| read_color(&file, &group, "Couleur texte radial"))
-                        .transpose()?;
-                    Some(RadialStyle {
-                        width,
-                        angle_start: integer(&file, &group, "Angle début")?,
-                        angle_end: integer(&file, &group, "Angle fin")?,
-                        angle_sep: integer(&file, &group, "Séparation radiale")?,
-                        clockwise: file.boolean(&group, "Sens horaire").unwrap_or(true),
-                        bar_background,
-                        show_text: file.boolean(&group, "Texte radial").unwrap_or(true),
-                        font_color,
-                    })
-                } else {
-                    None
-                };
-                let alignment = file
-                    .string(&group, "Alignement")
-                    .ok()
-                    .map_or(TextAlign::Center, |name| TextAlign::from_name(&name));
-                let vertical_alignment = file
-                    .string(&group, VERTICAL_ALIGN_KEY)
-                    .ok()
-                    .map_or(VerticalAlign::Middle, |name| VerticalAlign::from_name(&name));
-                let history = if file
-                    .has_key(&group, "Historique")
-                    .map_err(io::Error::other)?
-                {
-                    let axis_color = if file.has_key(&group, "Axes").map_err(io::Error::other)? {
-                        Some(read_color(&file, &group, "Axes")?)
-                    } else {
-                        None
-                    };
-                    Some(HistoryStyle {
-                        length: integer(&file, &group, "Historique")?.clamp(2, 10_000),
-                        autoscale: file.boolean(&group, "Échelle automatique").unwrap_or(false),
-                        axis_color,
-                        axis_font_size: integer(&file, &group, "Police des axes")?.clamp(1, 128),
-                        line_width: integer(&file, &group, "Épaisseur du tracé")?.clamp(1, 128),
-                    })
-                } else {
-                    None
-                };
-                Some(ImportedStyle {
-                    font_size,
-                    range,
-                    background,
-                    history,
-                    interval,
-                    format,
-                    alignment,
-                    vertical_alignment,
-                    show_unit,
-                    font,
-                    axis_font,
-                    radial,
-                })
-            } else {
-                None
-            };
-            let (font, font_size, alignment, vertical_alignment) = if imported.is_none() {
-                let font = file
-                    .has_key(&group, "Police fichier")
-                    .map_err(io::Error::other)?
-                    .then(|| {
-                        file.string(&group, "Police fichier")
-                            .map_err(io::Error::other)
-                            .map(String::from)
-                    })
-                    .transpose()?;
-                let font_size = if file.has_key(&group, "Police").map_err(io::Error::other)? {
-                    Some(integer(&file, &group, "Police")?)
-                } else {
-                    None
-                };
-                let alignment = file
-                    .string(&group, "Alignement")
-                    .ok()
-                    .map(|name| TextAlign::from_name(&name));
-                let vertical_alignment = file
-                    .string(&group, VERTICAL_ALIGN_KEY)
-                    .ok()
-                    .map(|name| VerticalAlign::from_name(&name));
-                (font, font_size, alignment, vertical_alignment)
-            } else {
-                (None, None, None, None)
-            };
-            let mut item = Item::from_layer(content, read_rect(&file, &group)?, color, imported);
-            item.font = font;
-            item.font_size = font_size;
-            item.alignment = alignment;
-            item.vertical_alignment = vertical_alignment;
-            item.custom_name = read_layer_name(&file, &group, LAYER_NAME_KEY)?;
-            item.aspect_locked = read_aspect_lock(&file, &group)?.unwrap_or(false);
-            item.show_background = file.boolean(&group, SHOW_BACKGROUND_KEY).unwrap_or(true);
-            item.show_metric_label = file.boolean(&group, SHOW_LABEL_KEY).unwrap_or(true);
-            if file
-                .has_key(&group, ITEM_GROUP_KEY)
-                .map_err(io::Error::other)?
-            {
-                let id = integer(&file, &group, ITEM_GROUP_KEY)?;
-                if id < 1 {
-                    return Err(invalid(tr!(InvalidGroupId)));
-                }
-                item.group = Some(id);
-            }
-            layers.push(item);
+            layers.push(read_item_group(&file, &group)?);
         }
         let mut theme = Theme::from_project(profile, background, layers).map_err(invalid)?;
+        if file
+            .has_key(PROJECT_GROUP, BACKDROP_TYPE_KEY)
+            .unwrap_or(false)
+            && let Ok(kind) = file.string(PROJECT_GROUP, BACKDROP_TYPE_KEY)
+        {
+            theme.backdrop = match kind.as_str() {
+                "uni" => read_color(&file, PROJECT_GROUP, BACKDROP_COLOR1_KEY)
+                    .map(BackdropFill::Solid)
+                    .unwrap_or_default(),
+                "lineaire" => {
+                    let start = read_color(&file, PROJECT_GROUP, BACKDROP_COLOR1_KEY)?;
+                    let end = read_color(&file, PROJECT_GROUP, BACKDROP_COLOR2_KEY)?;
+                    let angle = file
+                        .integer(PROJECT_GROUP, BACKDROP_ANGLE_KEY)
+                        .unwrap_or(90)
+                        .rem_euclid(360);
+                    BackdropFill::LinearGradient { start, end, angle }
+                }
+                "radial" => {
+                    let inner = read_color(&file, PROJECT_GROUP, BACKDROP_COLOR1_KEY)?;
+                    let outer = read_color(&file, PROJECT_GROUP, BACKDROP_COLOR2_KEY)?;
+                    BackdropFill::RadialGradient { inner, outer }
+                }
+                _ => BackdropFill::default(),
+            };
+        }
         if file
             .has_key(PROJECT_GROUP, UNLOCKED_GROUPS_KEY)
             .map_err(io::Error::other)?
@@ -817,6 +723,625 @@ impl Project {
             ..Self::default()
         })
     }
+}
+
+pub fn encode_clipboard_items(items: &[Item]) -> io::Result<String> {
+    let file = glib::KeyFile::new();
+    let count = i32::try_from(items.len()).map_err(|_| invalid(tr!(TooManyLayers)))?;
+    file.set_integer(PROJECT_GROUP, "Calques", count);
+    let mut cache = HashMap::new();
+    for (index, item) in items.iter().enumerate() {
+        write_item_group(&file, &format!("Calque {index}"), item, &mut cache)?;
+    }
+    Ok(format!("{CLIPBOARD_PREFIX}{}", file.to_data()))
+}
+
+pub fn decode_clipboard_items(raw: &str) -> io::Result<Vec<Item>> {
+    let body = raw
+        .strip_prefix(CLIPBOARD_PREFIX)
+        .ok_or_else(|| invalid(tr!(InvalidProjectFile)))?;
+    if body.len() > MAX_BYTES || body.contains('\0') {
+        return Err(invalid(tr!(InvalidProjectFile)));
+    }
+    let file = glib::KeyFile::new();
+    file.load_from_data(body, glib::KeyFileFlags::NONE)
+        .map_err(io::Error::other)?;
+    let count = usize::try_from(integer(&file, PROJECT_GROUP, "Calques")?)
+        .ok()
+        .filter(|&count| count < file.groups().len())
+        .ok_or_else(|| invalid(tr!(IncompleteLayers)))?;
+    let mut items = Vec::with_capacity(count);
+    for index in 0..count {
+        items.push(read_item_group(&file, &format!("Calque {index}"))?);
+    }
+    Ok(items)
+}
+
+fn write_item_group(
+    file: &glib::KeyFile,
+    group: &str,
+    item: &Item,
+    encoded_images: &mut HashMap<String, glib::GString>,
+) -> io::Result<()> {
+    write_rect(file, group, item.rect);
+    if let Some(name) = &item.custom_name {
+        file.set_string(group, LAYER_NAME_KEY, name);
+    }
+    if let Some(id) = item.group {
+        file.set_integer(group, ITEM_GROUP_KEY, id);
+    }
+    if item.aspect_locked {
+        file.set_boolean(group, ASPECT_KEY, true);
+    }
+    if !item.visible {
+        file.set_boolean(group, VISIBLE_KEY, false);
+    }
+    if item.locked {
+        file.set_boolean(group, LOCKED_KEY, true);
+    }
+    if !item.show_background {
+        file.set_boolean(group, SHOW_BACKGROUND_KEY, false);
+    }
+    if !item.show_metric_label {
+        file.set_boolean(group, SHOW_LABEL_KEY, false);
+    }
+    let [r, g, b] = item.color;
+    file.set_value(group, "Couleur", &format!("{r};{g};{b};"));
+    if let Some(text) = &item.options.metric_label_text {
+        file.set_string(group, METRIC_LABEL_TEXT_KEY, text);
+    }
+    if let Some([r, g, b]) = item.options.metric_label_color {
+        file.set_value(group, METRIC_LABEL_COLOR_KEY, &format!("{r};{g};{b};"));
+    }
+    if let Some([r, g, b]) = item.options.block_background_color {
+        file.set_value(group, BLOCK_BG_COLOR_KEY, &format!("{r};{g};{b};"));
+    }
+    if item.options.bar_outline {
+        file.set_boolean(group, BAR_OUTLINE_KEY, true);
+    }
+    if let Some([r, g, b]) = item.options.bar_track_color {
+        file.set_value(group, BAR_TRACK_COLOR_KEY, &format!("{r};{g};{b};"));
+    }
+    if let Some(style) = &item.imported {
+        file.set_boolean(group, "Importé", true);
+        if let Some(font) = item.font_size.or(style.font_size) {
+            file.set_integer(group, "Police", font);
+        }
+        if let Some((min, max)) = item.options.range.or(style.range) {
+            file.set_double(group, "Minimum", min);
+            file.set_double(group, "Maximum", max);
+        }
+        if let Some([r, g, b]) = style.background {
+            file.set_value(group, "Fond importé", &format!("{r};{g};{b};"));
+        }
+        file.set_string(group, "Alignement", item.alignment().name());
+        let vertical = item.vertical_alignment();
+        if vertical != VerticalAlign::Middle {
+            file.set_string(group, VERTICAL_ALIGN_KEY, vertical.name());
+        }
+        if let Some(interval) = item.options.interval.or(style.interval) {
+            file.set_integer(group, "Intervalle", interval);
+        }
+        if let Some(format) = item.options.format.as_ref().or(style.format.as_ref()) {
+            file.set_string(group, "Format", format);
+        }
+        if let Some(show_unit) = item.options.show_unit.or(style.show_unit) {
+            file.set_boolean(group, "Unité visible", show_unit);
+        }
+        if let Some(font) = item.font() {
+            file.set_string(group, "Police fichier", font);
+        }
+        if let Some(axis_font) = &style.axis_font {
+            file.set_string(group, "Police des axes fichier", axis_font);
+        }
+        if let Some(radial) = item.options.radial.or(style.radial) {
+            file.set_integer(group, "Angle début", radial.angle_start);
+            file.set_integer(group, "Angle fin", radial.angle_end);
+            file.set_integer(group, "Séparation radiale", radial.angle_sep);
+            file.set_boolean(group, "Sens horaire", radial.clockwise);
+            file.set_boolean(group, "Texte radial", radial.show_text);
+            if let Some(width) = radial.width {
+                file.set_integer(group, "Épaisseur radiale", width);
+            }
+            if let Some([r, g, b]) = radial.bar_background {
+                file.set_value(group, "Fond radial", &format!("{r};{g};{b};"));
+            }
+            if let Some([r, g, b]) = radial.font_color {
+                file.set_value(group, "Couleur texte radial", &format!("{r};{g};{b};"));
+            }
+        }
+        if let Some(history) = item.options.history.or(style.history) {
+            file.set_integer(group, "Historique", history.length);
+            file.set_boolean(group, "Échelle automatique", history.autoscale);
+            file.set_integer(group, "Police des axes", history.axis_font_size);
+            file.set_integer(group, "Épaisseur du tracé", history.line_width);
+            if let Some([r, g, b]) = history.axis_color {
+                file.set_value(group, "Axes", &format!("{r};{g};{b};"));
+            }
+        }
+    } else {
+        if let Some(font) = &item.font {
+            file.set_string(group, "Police fichier", font);
+        }
+        if let Some(size) = item.font_size {
+            file.set_integer(group, "Police", size);
+        }
+        if let Some(alignment) = item.alignment {
+            file.set_string(group, "Alignement", alignment.name());
+        }
+        if let Some(vertical) = item.vertical_alignment {
+            file.set_string(group, VERTICAL_ALIGN_KEY, vertical.name());
+        }
+        if let Some((min, max)) = item.options.range {
+            file.set_double(group, "Minimum", min);
+            file.set_double(group, "Maximum", max);
+        }
+        if let Some(interval) = item.options.interval {
+            file.set_integer(group, "Intervalle", interval);
+        }
+        if let Some(format) = &item.options.format {
+            file.set_string(group, "Format", format);
+        }
+        if let Some(show_unit) = item.options.show_unit {
+            file.set_boolean(group, "Unité visible", show_unit);
+        }
+        if let Some(radial) = item.options.radial {
+            file.set_integer(group, "Angle début", radial.angle_start);
+            file.set_integer(group, "Angle fin", radial.angle_end);
+            file.set_integer(group, "Séparation radiale", radial.angle_sep);
+            file.set_boolean(group, "Sens horaire", radial.clockwise);
+            file.set_boolean(group, "Texte radial", radial.show_text);
+            if let Some(width) = radial.width {
+                file.set_integer(group, "Épaisseur radiale", width);
+            }
+            if let Some([r, g, b]) = radial.bar_background {
+                file.set_value(group, "Fond radial", &format!("{r};{g};{b};"));
+            }
+            if let Some([r, g, b]) = radial.font_color {
+                file.set_value(group, "Couleur texte radial", &format!("{r};{g};{b};"));
+            }
+        }
+        if let Some(history) = item.options.history {
+            file.set_integer(group, "Historique", history.length);
+            file.set_boolean(group, "Échelle automatique", history.autoscale);
+            file.set_integer(group, "Police des axes", history.axis_font_size);
+            file.set_integer(group, "Épaisseur du tracé", history.line_width);
+            if let Some([r, g, b]) = history.axis_color {
+                file.set_value(group, "Axes", &format!("{r};{g};{b};"));
+            }
+        }
+    }
+    match &item.content {
+        Content::Label(text) => {
+            file.set_string(group, "Type", "texte");
+            file.set_string(group, "Texte", text);
+        }
+        Content::Metric(metric, presentation) => {
+            file.set_string(group, "Type", "mesure");
+            file.set_string(group, "Mesure", metric.project_key());
+            file.set_string(
+                group,
+                "Style",
+                match presentation {
+                    Presentation::Value => "valeur",
+                    Presentation::Bar => "barre",
+                    Presentation::Radial => "cercle",
+                    Presentation::History => "courbe",
+                },
+            );
+        }
+        Content::CustomMetric(sensor) => {
+            file.set_string(group, "Type", "capteur_personnalise");
+            file.set_string(group, "Capteur", &sensor.name);
+            file.set_string(group, "Aperçu", &sensor.sample);
+            file.set_string(
+                group,
+                "Style",
+                match sensor.presentation {
+                    Presentation::Value => "valeur",
+                    Presentation::Bar => "barre",
+                    Presentation::Radial => "cercle",
+                    Presentation::History => "courbe",
+                },
+            );
+        }
+        Content::Shape(shape, style) => {
+            file.set_string(group, "Type", "forme");
+            file.set_string(
+                group,
+                SHAPE_KEY,
+                match shape {
+                    Shape::Square => "carre",
+                    Shape::Circle => "rond",
+                    Shape::Line => "ligne",
+                },
+            );
+            if shape.supports_fill() {
+                file.set_boolean(group, SHAPE_FILLED_KEY, style.filled);
+            }
+            file.set_integer(group, SHAPE_LINE_WIDTH_KEY, style.line_width);
+            if style.alpha < 255 {
+                file.set_integer(group, SHAPE_ALPHA_KEY, i32::from(style.alpha));
+            }
+            if style.corner_radius > 0 {
+                file.set_integer(group, SHAPE_CORNER_RADIUS_KEY, style.corner_radius);
+            }
+        }
+        Content::Image { asset, opacity } => {
+            file.set_string(group, "Type", "image");
+            let encoded = if let Some(cached) = encoded_images.get(asset.hash()) {
+                cached.clone()
+            } else {
+                let png = encode_image(asset.pixbuf())?;
+                let b64 = glib::base64_encode(&png);
+                encoded_images.insert(asset.hash().to_owned(), b64.clone());
+                b64
+            };
+            file.set_string(group, "PNG", encoded.as_str());
+            if *opacity < 255 {
+                file.set_integer(group, SHAPE_ALPHA_KEY, i32::from(*opacity));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_item_group(file: &glib::KeyFile, group: &str) -> io::Result<Item> {
+    let kind = file.string(group, "Type").map_err(io::Error::other)?;
+    let content = match kind.as_str() {
+        "texte" => Content::Label(
+            file.string(group, "Texte")
+                .map_err(io::Error::other)?
+                .into(),
+        ),
+        "mesure" => {
+            let label = file.string(group, "Mesure").map_err(io::Error::other)?;
+            let metric = Metric::ALL
+                .into_iter()
+                .find(|metric| metric.project_key() == label.as_str())
+                .ok_or_else(|| invalid(tr!(UnknownMetric)))?;
+            let style = match file
+                .string(group, "Style")
+                .map_err(io::Error::other)?
+                .as_str()
+            {
+                "valeur" => Presentation::Value,
+                "barre" => Presentation::Bar,
+                "cercle" => Presentation::Radial,
+                "courbe" => Presentation::History,
+                _ => return Err(invalid(tr!(UnknownMetricStyle))),
+            };
+            Content::Metric(metric, style)
+        }
+        "capteur_personnalise" => {
+            let name = file.string(group, "Capteur").map_err(io::Error::other)?;
+            let sample = file
+                .string(group, "Aperçu")
+                .unwrap_or_else(|_| "42".into());
+            let presentation = match file
+                .string(group, "Style")
+                .map_err(io::Error::other)?
+                .as_str()
+            {
+                "valeur" => Presentation::Value,
+                "barre" => Presentation::Bar,
+                "cercle" => Presentation::Radial,
+                "courbe" => Presentation::History,
+                _ => return Err(invalid(tr!(UnknownMetricStyle))),
+            };
+            Content::CustomMetric(CustomSensor {
+                name: name.into(),
+                presentation,
+                sample: sample.into(),
+            })
+        }
+        "forme" => {
+            let shape = match file
+                .string(group, SHAPE_KEY)
+                .map_err(io::Error::other)?
+                .as_str()
+            {
+                "carre" => Shape::Square,
+                "rond" => Shape::Circle,
+                "ligne" => Shape::Line,
+                _ => return Err(invalid(tr!(UnknownShape))),
+            };
+            let filled = if shape.supports_fill() {
+                file.boolean(group, SHAPE_FILLED_KEY).unwrap_or(true)
+            } else {
+                false
+            };
+            let line_width = if file
+                .has_key(group, SHAPE_LINE_WIDTH_KEY)
+                .map_err(io::Error::other)?
+            {
+                integer(file, group, SHAPE_LINE_WIDTH_KEY)?
+            } else {
+                DEFAULT_SHAPE_LINE_WIDTH
+            };
+            let alpha = file
+                .integer(group, SHAPE_ALPHA_KEY)
+                .ok()
+                .map_or(255, |v| v.clamp(0, 255) as u8);
+            let corner_radius = file
+                .integer(group, SHAPE_CORNER_RADIUS_KEY)
+                .ok()
+                .map_or(0, |v| v.clamp(0, MAX_CORNER_RADIUS));
+            Content::Shape(
+                shape,
+                ShapeStyle {
+                    filled,
+                    line_width,
+                    alpha,
+                    corner_radius,
+                },
+            )
+        }
+        "image" => {
+            let encoded = file.string(group, "PNG").map_err(io::Error::other)?;
+            let pixbuf = decode_image(encoded.as_str())?;
+            let opacity = file
+                .integer(group, SHAPE_ALPHA_KEY)
+                .ok()
+                .map_or(255, |v| v.clamp(0, 255) as u8);
+            Content::Image {
+                asset: ImageAsset::from_pixbuf(pixbuf),
+                opacity,
+            }
+        }
+        _ => return Err(invalid(tr!(UnknownLayerType))),
+    };
+    let color = read_color(file, group, "Couleur")?;
+    let imported = if file.has_key(group, "Importé").map_err(io::Error::other)?
+        && file.boolean(group, "Importé").map_err(io::Error::other)?
+    {
+        let font_size = if file.has_key(group, "Police").map_err(io::Error::other)? {
+            Some(integer(file, group, "Police")?)
+        } else {
+            None
+        };
+        let range = if file.has_key(group, "Minimum").map_err(io::Error::other)? {
+            Some((
+                file.double(group, "Minimum").map_err(io::Error::other)?,
+                file.double(group, "Maximum").map_err(io::Error::other)?,
+            ))
+        } else {
+            None
+        };
+        let background = if file
+            .has_key(group, "Fond importé")
+            .map_err(io::Error::other)?
+        {
+            Some(read_color(file, group, "Fond importé")?)
+        } else {
+            None
+        };
+        let interval = file
+            .integer(group, "Intervalle")
+            .ok()
+            .filter(|&value| value > 0);
+        let format = file.string(group, "Format").ok().map(String::from);
+        let show_unit = file
+            .has_key(group, "Unité visible")
+            .map_err(io::Error::other)?
+            .then(|| file.boolean(group, "Unité visible").map_err(io::Error::other))
+            .transpose()?;
+        let font = file
+            .has_key(group, "Police fichier")
+            .map_err(io::Error::other)?
+            .then(|| {
+                file.string(group, "Police fichier")
+                    .map_err(io::Error::other)
+                    .map(String::from)
+            })
+            .transpose()?;
+        let axis_font = file
+            .has_key(group, "Police des axes fichier")
+            .map_err(io::Error::other)?
+            .then(|| {
+                file.string(group, "Police des axes fichier")
+                    .map_err(io::Error::other)
+                    .map(String::from)
+            })
+            .transpose()?;
+        let radial = if file.has_key(group, "Angle début").map_err(io::Error::other)? {
+            let width = file
+                .has_key(group, "Épaisseur radiale")
+                .map_err(io::Error::other)?
+                .then(|| integer(file, group, "Épaisseur radiale"))
+                .transpose()?;
+            let bar_background = file
+                .has_key(group, "Fond radial")
+                .map_err(io::Error::other)?
+                .then(|| read_color(file, group, "Fond radial"))
+                .transpose()?;
+            let font_color = file
+                .has_key(group, "Couleur texte radial")
+                .map_err(io::Error::other)?
+                .then(|| read_color(file, group, "Couleur texte radial"))
+                .transpose()?;
+            Some(RadialStyle {
+                width,
+                angle_start: integer(file, group, "Angle début")?,
+                angle_end: integer(file, group, "Angle fin")?,
+                angle_sep: integer(file, group, "Séparation radiale")?,
+                clockwise: file.boolean(group, "Sens horaire").unwrap_or(true),
+                bar_background,
+                show_text: file.boolean(group, "Texte radial").unwrap_or(true),
+                font_color,
+            })
+        } else {
+            None
+        };
+        let alignment = file
+            .string(group, "Alignement")
+            .ok()
+            .map_or(TextAlign::Center, |name| TextAlign::from_name(&name));
+        let vertical_alignment = file
+            .string(group, VERTICAL_ALIGN_KEY)
+            .ok()
+            .map_or(VerticalAlign::Middle, |name| VerticalAlign::from_name(&name));
+        let history = if file.has_key(group, "Historique").map_err(io::Error::other)? {
+            let axis_color = if file.has_key(group, "Axes").map_err(io::Error::other)? {
+                Some(read_color(file, group, "Axes")?)
+            } else {
+                None
+            };
+            Some(HistoryStyle {
+                length: integer(file, group, "Historique")?.clamp(2, 10_000),
+                autoscale: file.boolean(group, "Échelle automatique").unwrap_or(false),
+                axis_color,
+                axis_font_size: integer(file, group, "Police des axes")?.clamp(1, 128),
+                line_width: integer(file, group, "Épaisseur du tracé")?.clamp(1, 128),
+            })
+        } else {
+            None
+        };
+        Some(ImportedStyle {
+            font_size,
+            range,
+            background,
+            history,
+            interval,
+            format,
+            alignment,
+            vertical_alignment,
+            show_unit,
+            font,
+            axis_font,
+            radial,
+        })
+    } else {
+        None
+    };
+    let (font, font_size, alignment, vertical_alignment) = if imported.is_none() {
+        let font = file
+            .has_key(group, "Police fichier")
+            .map_err(io::Error::other)?
+            .then(|| {
+                file.string(group, "Police fichier")
+                    .map_err(io::Error::other)
+                    .map(String::from)
+            })
+            .transpose()?;
+        let font_size = if file.has_key(group, "Police").map_err(io::Error::other)? {
+            Some(integer(file, group, "Police")?)
+        } else {
+            None
+        };
+        let alignment = file
+            .string(group, "Alignement")
+            .ok()
+            .map(|name| TextAlign::from_name(&name));
+        let vertical_alignment = file
+            .string(group, VERTICAL_ALIGN_KEY)
+            .ok()
+            .map(|name| VerticalAlign::from_name(&name));
+        (font, font_size, alignment, vertical_alignment)
+    } else {
+        (None, None, None, None)
+    };
+    let mut item = Item::from_layer(content, read_rect(file, group)?, color, imported);
+    item.font = font;
+    item.font_size = font_size;
+    item.alignment = alignment;
+    item.vertical_alignment = vertical_alignment;
+    item.custom_name = read_layer_name(file, group, LAYER_NAME_KEY)?;
+    item.aspect_locked = read_aspect_lock(file, group)?.unwrap_or(false);
+    item.visible = file.boolean(group, VISIBLE_KEY).unwrap_or(true);
+    item.locked = file.boolean(group, LOCKED_KEY).unwrap_or(false);
+    item.show_background = file.boolean(group, SHOW_BACKGROUND_KEY).unwrap_or(true);
+    item.show_metric_label = file.boolean(group, SHOW_LABEL_KEY).unwrap_or(true);
+    item.options.metric_label_text = file
+        .has_key(group, METRIC_LABEL_TEXT_KEY)
+        .unwrap_or(false)
+        .then(|| file.string(group, METRIC_LABEL_TEXT_KEY).ok().map(String::from))
+        .flatten();
+    item.options.metric_label_color = file
+        .has_key(group, METRIC_LABEL_COLOR_KEY)
+        .unwrap_or(false)
+        .then(|| read_color(file, group, METRIC_LABEL_COLOR_KEY))
+        .transpose()?;
+    item.options.block_background_color = file
+        .has_key(group, BLOCK_BG_COLOR_KEY)
+        .unwrap_or(false)
+        .then(|| read_color(file, group, BLOCK_BG_COLOR_KEY))
+        .transpose()?;
+    item.options.bar_outline = file.boolean(group, BAR_OUTLINE_KEY).unwrap_or(false);
+    item.options.bar_track_color = file
+        .has_key(group, BAR_TRACK_COLOR_KEY)
+        .unwrap_or(false)
+        .then(|| read_color(file, group, BAR_TRACK_COLOR_KEY))
+        .transpose()?;
+    if item.imported.is_none() {
+        if file.has_key(group, "Minimum").unwrap_or(false)
+            && let (Ok(min), Ok(max)) = (
+                file.double(group, "Minimum"),
+                file.double(group, "Maximum"),
+            )
+            && max > min
+            && (max - min).is_finite()
+        {
+            item.options.range = Some((min, max));
+        }
+        item.options.interval = file
+            .integer(group, "Intervalle")
+            .ok()
+            .filter(|&value| value > 0);
+        item.options.format = file.string(group, "Format").ok().map(String::from);
+        if file.has_key(group, "Unité visible").unwrap_or(false) {
+            item.options.show_unit = file.boolean(group, "Unité visible").ok();
+        }
+        if file.has_key(group, "Angle début").unwrap_or(false) {
+            let width = file
+                .has_key(group, "Épaisseur radiale")
+                .unwrap_or(false)
+                .then(|| integer(file, group, "Épaisseur radiale"))
+                .transpose()?;
+            let bar_background = file
+                .has_key(group, "Fond radial")
+                .unwrap_or(false)
+                .then(|| read_color(file, group, "Fond radial"))
+                .transpose()?;
+            let font_color = file
+                .has_key(group, "Couleur texte radial")
+                .unwrap_or(false)
+                .then(|| read_color(file, group, "Couleur texte radial"))
+                .transpose()?;
+            item.options.radial = Some(RadialStyle {
+                width,
+                angle_start: integer(file, group, "Angle début")?,
+                angle_end: integer(file, group, "Angle fin")?,
+                angle_sep: integer(file, group, "Séparation radiale")?,
+                clockwise: file.boolean(group, "Sens horaire").unwrap_or(true),
+                bar_background,
+                show_text: file.boolean(group, "Texte radial").unwrap_or(true),
+                font_color,
+            });
+        }
+        if file.has_key(group, "Historique").unwrap_or(false) {
+            let axis_color = file
+                .has_key(group, "Axes")
+                .unwrap_or(false)
+                .then(|| read_color(file, group, "Axes"))
+                .transpose()?;
+            item.options.history = Some(HistoryStyle {
+                length: integer(file, group, "Historique")?.clamp(2, 10_000),
+                autoscale: file.boolean(group, "Échelle automatique").unwrap_or(false),
+                axis_color,
+                axis_font_size: integer(file, group, "Police des axes")?.clamp(1, 128),
+                line_width: integer(file, group, "Épaisseur du tracé")?.clamp(1, 128),
+            });
+        }
+    }
+    if file.has_key(group, ITEM_GROUP_KEY).map_err(io::Error::other)? {
+        let id = integer(file, group, ITEM_GROUP_KEY)?;
+        if id < 1 {
+            return Err(invalid(tr!(InvalidGroupId)));
+        }
+        item.group = Some(id);
+    }
+    Ok(item)
 }
 
 fn read_layer_name(file: &glib::KeyFile, group: &str, key: &str) -> io::Result<Option<String>> {
@@ -888,6 +1413,10 @@ fn replace_existing(location: &Location, contents: &str) -> io::Result<Option<gl
             gio::Cancellable::NONE,
         )
         .map_err(io::Error::other)
+}
+
+pub(crate) fn sanitize_name(raw: &str) -> Option<String> {
+    validate_project_name(raw).ok()
 }
 
 fn validate_project_name(raw: &str) -> io::Result<String> {
@@ -1453,5 +1982,343 @@ mod tests {
         assert!(item.imported.is_none());
         assert_eq!(item.alignment(), TextAlign::Right);
         assert_eq!(item.vertical_alignment(), VerticalAlign::Bottom);
+    }
+
+    #[test]
+    fn opening_exported_project_without_internal_name_recovers_folder_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let projects_dir = tempfile::tempdir().unwrap();
+        let mut theme = Theme::default();
+        theme.place_label("Exported".into(), Point { x: 100, y: 100 });
+        let exported = crate::export::export(&theme, directory.path(), None).unwrap();
+        let folder = directory.path().join("Mon Écran");
+        fs::rename(&exported, &folder).unwrap();
+
+        let snapshot = folder.join("theme.turing-project");
+        assert!(!fs::read_to_string(&snapshot).unwrap().contains("Nom="));
+
+        let opened = Project::open(&snapshot).unwrap();
+        assert_eq!(opened.name().as_deref(), Some("Mon Écran"));
+        assert!(opened.path().is_none());
+        assert!(!opened.is_dirty());
+        assert!(opened.can_save());
+
+        let mut opened = opened;
+        let saved = opened.save(projects_dir.path()).unwrap().unwrap();
+        assert_eq!(saved.path, projects_dir.path().join("Mon Écran.turing-project"));
+        assert!(!opened.is_dirty());
+        assert!(!opened.can_save());
+    }
+
+    #[test]
+    fn imported_project_starts_clean_can_save_and_delays_writes_until_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut theme = Theme::default();
+        let label = theme.place_label("Initial".into(), Point { x: 50, y: 60 });
+
+        let mut project = Project::from_imported(theme, Some("ImportedTheme".into()));
+        assert_eq!(project.name().as_deref(), Some("ImportedTheme"));
+        assert!(!project.is_dirty());
+        assert!(project.can_save());
+
+        let saved = project.save(directory.path()).unwrap().unwrap();
+        assert_eq!(
+            saved.path,
+            directory.path().join("ImportedTheme.turing-project")
+        );
+        assert!(!project.is_dirty());
+        assert!(!project.can_save());
+        let on_disk_before = fs::read_to_string(&saved.path).unwrap();
+
+        project
+            .edit(|theme| theme.set_label_text(label, "Edited"))
+            .unwrap();
+        assert!(project.is_dirty());
+        assert!(project.can_save());
+        assert_eq!(fs::read_to_string(&saved.path).unwrap(), on_disk_before);
+
+        let resaved = project.save(directory.path()).unwrap().unwrap();
+        assert_eq!(resaved.path, saved.path);
+        assert!(!project.is_dirty());
+        assert!(!project.can_save());
+        assert_eq!(Project::open(&saved.path).unwrap().theme.items[0].name(), "Edited");
+    }
+
+    #[test]
+    fn shapes_round_trip_and_reject_invalid_values() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut project = Project::default();
+        project.change(|theme| {
+            theme.place_shape(
+                Shape::Square,
+                Point { x: 80, y: 80 },
+                [255, 0, 128],
+                ShapeStyle {
+                    filled: true,
+                    line_width: 4,
+                    ..ShapeStyle::default()
+                },
+            );
+            theme.place_shape(
+                Shape::Square,
+                Point { x: 180, y: 80 },
+                [0, 255, 128],
+                ShapeStyle {
+                    filled: false,
+                    line_width: 5,
+                    ..ShapeStyle::default()
+                },
+            );
+            theme.place_shape(
+                Shape::Circle,
+                Point { x: 80, y: 200 },
+                [128, 200, 255],
+                ShapeStyle {
+                    filled: false,
+                    line_width: 3,
+                    ..ShapeStyle::default()
+                },
+            );
+            theme.place_shape(
+                Shape::Line,
+                Point { x: 160, y: 260 },
+                [255, 255, 0],
+                ShapeStyle {
+                    filled: false,
+                    line_width: 6,
+                    ..ShapeStyle::default()
+                },
+            );
+        });
+
+        let saved = project.save(directory.path()).unwrap().unwrap();
+        let reopened = Project::open(&saved.path).unwrap().theme;
+        assert_eq!(reopened.items.len(), 4);
+        assert_eq!(
+            reopened.items[0].content,
+            Content::Shape(
+                Shape::Square,
+                ShapeStyle {
+                    filled: true,
+                    line_width: 4,
+                    ..ShapeStyle::default()
+                }
+            )
+        );
+        assert_eq!(
+            reopened.items[1].content,
+            Content::Shape(
+                Shape::Square,
+                ShapeStyle {
+                    filled: false,
+                    line_width: 5,
+                    ..ShapeStyle::default()
+                }
+            )
+        );
+        assert_eq!(
+            reopened.items[2].content,
+            Content::Shape(
+                Shape::Circle,
+                ShapeStyle {
+                    filled: false,
+                    line_width: 3,
+                    ..ShapeStyle::default()
+                }
+            )
+        );
+        assert_eq!(
+            reopened.items[3].content,
+            Content::Shape(
+                Shape::Line,
+                ShapeStyle {
+                    filled: false,
+                    line_width: 6,
+                    ..ShapeStyle::default()
+                }
+            )
+        );
+
+        let raw = fs::read_to_string(&saved.path).unwrap();
+        let bad_shape = directory.path().join("bad-shape.turing-project");
+        fs::write(&bad_shape, raw.replace("Forme=carre", "Forme=triangle")).unwrap();
+        assert!(Project::open(&bad_shape).is_err());
+
+        let bad_width = directory.path().join("bad-width.turing-project");
+        fs::write(&bad_width, raw.replace("Épaisseur=4", "Épaisseur=99")).unwrap();
+        assert!(Project::open(&bad_width).is_err());
+    }
+
+    #[test]
+    fn undo_redo_clipboard_and_layer_flags_round_trip() {
+        let mut project = Project::new(Profile::default());
+        let label = project
+            .edit(|theme| Ok::<_, ()>(theme.place_label("Hello".into(), crate::theme::Point { x: 60, y: 60 })))
+            .unwrap();
+        assert!(project.can_undo());
+        assert!(!project.can_redo());
+        assert!(project.undo());
+        assert!(project.can_redo());
+        assert!(project.theme.items.is_empty());
+        assert!(project.redo());
+        assert_eq!(project.theme.items.len(), 1);
+
+        project.change(|theme| {
+            theme.set_layer_visible(crate::theme::Layer::Item(label), false);
+            theme.set_layer_locked(crate::theme::Layer::Item(label), true);
+        });
+        assert!(!project.can_redo());
+
+        let encoded = encode_clipboard_items(&project.theme.extract_items(&[label])).unwrap();
+        let decoded = decode_clipboard_items(&encoded).unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert!(!decoded[0].visible);
+        assert!(decoded[0].locked);
+
+        let dir = tempfile::tempdir().unwrap();
+        let saved = project.save(dir.path()).unwrap().unwrap();
+        let reopened = Project::open(&saved.path).unwrap();
+        assert!(!reopened.theme.items[0].visible);
+        assert!(reopened.theme.items[0].locked);
+    }
+
+    #[test]
+    fn item_options_round_trip_for_native_and_imported_items() {
+        use crate::theme::{Point, RadialStyle};
+
+        let mut project = Project::new(Profile::default());
+        project.change(|theme| {
+            let cpu = theme.place_metric(Metric::Cpu, Point { x: 80, y: 60 });
+            theme.apply_presentation(cpu, Presentation::Radial).unwrap();
+            let item = theme.item_mut(cpu).unwrap();
+            item.options.show_unit = Some(false);
+            item.options.metric_label_text = Some("PROC".into());
+            item.options.metric_label_color = Some([200, 180, 160]);
+            item.options.radial = Some(RadialStyle {
+                angle_start: 180,
+                angle_end: 0,
+                clockwise: true,
+                width: Some(8),
+                bar_background: Some([30, 40, 50]),
+                show_text: true,
+                font_color: Some([255, 255, 255]),
+                angle_sep: 0,
+            });
+            let bar = theme.place_metric(Metric::Ram, Point { x: 80, y: 150 });
+            theme.apply_presentation(bar, Presentation::Bar).unwrap();
+            let bar_item = theme.item_mut(bar).unwrap();
+            bar_item.options.bar_outline = true;
+            bar_item.options.bar_track_color = Some([15, 25, 35]);
+
+            let clock = theme.place_metric(Metric::Time, Point { x: 80, y: 240 });
+            theme.item_mut(clock).unwrap().options.format = Some("HH:mm".into());
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let saved = project.save(dir.path()).unwrap().unwrap();
+        let reopened = Project::open(&saved.path).unwrap();
+        let cpu = &reopened.theme.items[0];
+        assert!(!cpu.show_unit());
+        assert_eq!(cpu.metric_label_text(), Some("PROC"));
+        assert_eq!(cpu.metric_label_color(), Some([200, 180, 160]));
+        assert_eq!(cpu.radial_style().angle_start, 180);
+        assert_eq!(cpu.radial_style().angle_end, 0);
+        let ram = &reopened.theme.items[1];
+        assert!(ram.bar_outline());
+        assert_eq!(ram.bar_track_color(), [15, 25, 35]);
+        let clock = &reopened.theme.items[2];
+        assert_eq!(clock.format(), Some("HH:mm"));
+        let yaml = crate::export::yaml(&reopened.theme);
+        assert!(yaml.contains("TEXT: 'PROC'"));
+        assert!(yaml.contains("BAR_OUTLINE: true"));
+        assert!(yaml.contains("FORMAT: 'HH:mm'"));
+        assert!(yaml.contains("ANGLE_START: 180"));
+    }
+
+    #[test]
+    fn phase3_backdrop_shapes_and_image_layer_round_trip() {
+        use crate::theme::Point;
+
+        let mut project = Project::new(Profile::default());
+        project.change(|theme| {
+            theme.set_backdrop_fill(BackdropFill::LinearGradient {
+                start: [10, 20, 30],
+                end: [200, 100, 50],
+                angle: 45,
+            });
+            let bg_img = Pixbuf::new(Colorspace::Rgb, false, 8, 16, 16).unwrap();
+            bg_img.fill(0x3366_99ff);
+            let mut bg = Background::new(bg_img, Rect::new(0, 0, 320, 480));
+            bg.dim_opacity = 80;
+            bg.blur_radius = 2;
+            theme.background = Some(bg);
+            theme.place_shape(
+                Shape::Square,
+                Point { x: 100, y: 100 },
+                [255, 128, 0],
+                ShapeStyle {
+                    filled: true,
+                    line_width: 3,
+                    alpha: 150,
+                    corner_radius: 18,
+                },
+            );
+            let layer_img = Pixbuf::new(Colorspace::Rgb, true, 8, 20, 20).unwrap();
+            layer_img.fill(0x00cc_88ff);
+            let el = theme.place_image(
+                ImageAsset::from_pixbuf(layer_img),
+                Point { x: 160, y: 200 },
+                Some("Logo".into()),
+            );
+            theme.set_image_opacity(el, 180).unwrap();
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let saved = project.save(dir.path()).unwrap().unwrap();
+        let reopened = Project::open(&saved.path).unwrap();
+        assert_eq!(
+            reopened.theme.backdrop,
+            BackdropFill::LinearGradient {
+                start: [10, 20, 30],
+                end: [200, 100, 50],
+                angle: 45,
+            }
+        );
+        let bg = reopened.theme.background.as_ref().unwrap();
+        assert_eq!(bg.dim_opacity, 80);
+        assert_eq!(bg.blur_radius, 2);
+        assert_eq!(
+            reopened.theme.items[0].content,
+            Content::Shape(
+                Shape::Square,
+                ShapeStyle {
+                    filled: true,
+                    line_width: 3,
+                    alpha: 150,
+                    corner_radius: 18,
+                }
+            )
+        );
+        assert!(matches!(
+            reopened.theme.items[1].content,
+            Content::Image { opacity: 180, .. }
+        ));
+    }
+
+    #[test]
+    fn save_as_creates_new_file_and_refuses_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::new(Profile::default());
+        project.change(|theme| {
+            theme.place_label("Hello".into(), crate::theme::Point { x: 40, y: 40 });
+        });
+        let first = project.save_as(dir.path(), "Alpha").unwrap();
+        assert!(first.is_file());
+        assert!(!project.is_dirty());
+        assert_eq!(project.name().as_deref(), Some("Alpha"));
+        assert!(project.save_as(dir.path(), "Alpha").is_err());
+        let second = project.save_as(dir.path(), "Beta").unwrap();
+        assert!(second.is_file());
+        assert_ne!(first, second);
     }
 }

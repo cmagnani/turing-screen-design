@@ -4,7 +4,7 @@
 }
 
 /* Breeze's negative margins can make a scrollbar thumb request a negative size. */
-.editor scrollbar slider {
+scrollbar slider {
     margin: 0;
     border-width: 0;
 }
@@ -39,6 +39,31 @@
 }
 
 .save-status { font-size: 11px; }
+.save-status.modified {
+    color: @editor_accent;
+    font-weight: 600;
+}
+.layer-action {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 2px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: @editor_muted;
+    box-shadow: none;
+}
+.layer-action:hover {
+    background: @editor_soft;
+    color: @editor_text;
+    border-color: @editor_line;
+}
+.layer-hidden .layer-name {
+    opacity: 0.45;
+}
+.layer-locked {
+    border-style: dashed;
+}
 .status { min-height: 18px; }
 .status-error { color: @editor_error; }
 .editor-status {
@@ -129,12 +154,18 @@
 .color-dot.sauge { background: #146c58; }
 .color-dot.ardoise { background: #758de0; }
 
-.workspace {
+.editor .workspace {
     padding: 13px 15px 9px;
-    background: @editor_stage;
+    background-color: @editor_stage;
     background-image: radial-gradient(circle, @editor_grid 6%, transparent 8%);
     background-size: 15px 15px;
     background-repeat: repeat;
+}
+
+.editor .canvas,
+.editor .canvas drawingarea {
+    background: transparent;
+    background-image: none;
 }
 
 .canvas:drop(active) {
@@ -143,8 +174,14 @@
     border-radius: 11px;
 }
 
-.empty { color: #a7bddf; }
-.empty-text { color: #d3def2; font-size: 13px; }
+.empty {
+    color: @editor_muted;
+    background-color: alpha(@editor_surface, 0.92);
+    border: 1px solid @editor_line;
+    border-radius: 10px;
+    padding: 14px 18px;
+}
+.empty-text { color: @editor_text; font-size: 13px; }
 
 .section-title {
     color: @editor_text;
@@ -189,16 +226,16 @@
     background: @editor_soft;
 }
 
-/* The five insertion pages form the final group of tabs. */
-.ribbon-bar stackswitcher > button:nth-last-child(-n+5) {
+/* The six insertion pages form the final group of tabs. */
+.ribbon-bar stackswitcher > button:nth-last-child(-n+6) {
     background: mix(@editor_bg, @editor_accent, 0.13);
 }
 
-.ribbon-bar stackswitcher > button:nth-last-child(-n+5):hover {
+.ribbon-bar stackswitcher > button:nth-last-child(-n+6):hover {
     background: @editor_soft;
 }
 
-.ribbon-bar stackswitcher > button:nth-last-child(5) {
+.ribbon-bar stackswitcher > button:nth-last-child(6) {
     border-top-left-radius: 6px;
 }
 
@@ -370,6 +407,37 @@
 .gold { background: #ffca7b; }
 .rose { background: #ff9db3; }
 
+.draw-swatch {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0;
+    border: 1px solid @editor_muted;
+    border-radius: 6px;
+    box-shadow: none;
+}
+
+.draw-swatch:hover {
+    border-color: @editor_accent;
+}
+
+.draw-swatch.active-swatch {
+    border: 2px solid @editor_accent;
+    box-shadow: 0 0 0 1px @editor_surface inset;
+}
+
+.swatch-white { background: #ffffff; }
+.swatch-ice { background: #e6f2ff; }
+.swatch-blue { background: #8eafff; }
+.swatch-cyan { background: #38d9f5; }
+.swatch-mint { background: #77e3bd; }
+.swatch-green { background: #4ade80; }
+.swatch-yellow { background: #facc15; }
+.swatch-gold { background: #ffca7b; }
+.swatch-orange { background: #fb923c; }
+.swatch-pink { background: #ff9db3; }
+.swatch-red { background: #f87171; }
+.swatch-dark { background: #162132; }
+
 .geometry-cell { padding: 0 2px 2px; }
 .geometry-key { color: @editor_muted; font-size: 10px; }
 .geometry-value, .block-text-entry, .layer-name-entry {
@@ -524,4 +592,16 @@
     background: @editor_soft;
     border: 1px solid @editor_active_line;
     border-radius: 9px;
+}
+
+.settings-card {
+    padding: 12px 14px;
+    background: @editor_surface;
+    border: 1px solid @editor_line;
+    border-radius: 9px;
+}
+
+.font-sample-preview {
+    border-radius: 7px;
+    border: 1px solid @editor_line;
 }

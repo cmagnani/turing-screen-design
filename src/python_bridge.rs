@@ -1,0 +1,1649 @@
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::i18n::tr;
+
+const INSTALL_AND_TEST_SCRIPT: &str = r##"root="$1"
+staged="$2"
+base="$3"
+themes="$root/res/themes"
+if [ ! -d "$themes" ] || { [ ! -f "$root/config.yaml" ] && [ ! -f "$root/main.py" ] && [ ! -f "$root/theme-editor.py" ]; }; then
+    exit 66
+fi
+marker=".turing-screen-design-managed"
+name="$base"
+if [ -e "$themes/$name" ] && [ -f "$themes/$name/$marker" ]; then
+    tmp="$themes/.turing-tmp-$$"
+    rm -rf -- "$tmp"
+    cp -R -- "$staged" "$tmp"
+    : > "$tmp/$marker"
+    chmod -R a+rX -- "$tmp"
+    rm -rf -- "$themes/$name"
+    mv -- "$tmp" "$themes/$name"
+else
+    if [ -e "$themes/$name" ]; then
+        i=2
+        while [ "$i" -le 1000 ]; do
+            candidate="$base-$i"
+            if [ ! -e "$themes/$candidate" ]; then
+                name="$candidate"
+                break
+            fi
+            i=$((i + 1))
+        done
+        if [ -e "$themes/$name" ]; then
+            printf '%s\n' "Could not choose a unique theme folder name" >&2
+            exit 73
+        fi
+    fi
+    dest="$themes/$name"
+    cp -R -- "$staged" "$dest"
+    : > "$dest/$marker"
+    chmod -R a+rX -- "$dest"
+fi
+cd -- "$root"
+
+python3 - "$root/config.yaml" "$name" <<'PYEOF'
+import os
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+cfg = Path(sys.argv[1])
+if cfg.is_symlink():
+    cfg = cfg.resolve()
+theme = sys.argv[2]
+
+def format_yaml_scalar(value: str) -> str:
+    lower = value.lower()
+    is_num = False
+    try:
+        float(value)
+        is_num = True
+    except ValueError:
+        pass
+    if (
+        re.fullmatch(r"[A-Za-z0-9._-]+", value)
+        and lower not in {"true", "false", "yes", "no", "on", "off", "null", "~"}
+        and not is_num
+    ):
+        return value
+    return "'" + value.replace("'", "''") + "'"
+
+def split_comment(body: str):
+    quote = None
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if quote is not None:
+            if ch == quote:
+                if quote == "'" and i + 1 < len(body) and body[i + 1] == "'":
+                    i += 2
+                    continue
+                if quote == '"' and i > 0 and body[i - 1] == "\\":
+                    i += 1
+                    continue
+                quote = None
+        else:
+            if ch in ("'", '"'):
+                quote = ch
+            elif ch == "#" and (i == 0 or body[i - 1].isspace()):
+                return body[:i], body[i:]
+        i += 1
+    return body, ""
+
+def replace_theme_line(line: str, formatted: str) -> str:
+    m = re.match(r"^(\ufeff?[ \t]*THEME[ \t]*:)([^\r\n]*)(\r?\n?)$", line)
+    if not m:
+        return line
+    prefix, rest, eol = m.group(1), m.group(2), m.group(3)
+    val_part, comment = split_comment(rest)
+    if comment:
+        stripped = val_part.rstrip(" \t")
+        trail = val_part[len(stripped):]
+        return f"{prefix} {formatted}{trail}{comment}{eol}"
+    return f"{prefix} {formatted}{eol}"
+
+formatted = format_yaml_scalar(theme)
+existed = cfg.exists()
+lines = cfg.read_text(encoding="utf-8").splitlines(keepends=True) if existed else []
+
+config_idx = None
+top_theme_indices = []
+for idx, line in enumerate(lines):
+    check = line.lstrip("\ufeff") if idx == 0 else line
+    if not check.strip():
+        continue
+    stripped = check.lstrip(" \t")
+    if stripped.startswith("#"):
+        continue
+    if check[0] in (" ", "\t"):
+        continue
+    if re.match(r"^config[ \t]*:(?:[ \t]*(?:#.*)?\r?\n?)?$", check):
+        config_idx = idx
+        break
+    if re.match(r"^THEME[ \t]*:", check):
+        top_theme_indices.append(idx)
+
+if config_idx is not None:
+    theme_indices = []
+    child_indent = "  "
+    found_child_indent = False
+    for idx in range(config_idx + 1, len(lines)):
+        line = lines[idx]
+        if not line.strip():
+            continue
+        stripped = line.lstrip(" \t")
+        if stripped.startswith("#"):
+            continue
+        if line[0] not in (" ", "\t"):
+            break
+        if not found_child_indent:
+            child_indent = line[: len(line) - len(stripped)]
+            found_child_indent = True
+        if re.match(r"^[ \t]+THEME[ \t]*:", line):
+            theme_indices.append(idx)
+    if theme_indices:
+        last_idx = theme_indices[-1]
+        lines[last_idx] = replace_theme_line(lines[last_idx], formatted)
+        for dup_idx in reversed(theme_indices[:-1]):
+            del lines[dup_idx]
+    else:
+        if lines[config_idx] and not lines[config_idx].endswith("\n"):
+            lines[config_idx] += "\n"
+        lines.insert(config_idx + 1, f"{child_indent}THEME: {formatted}\n")
+elif top_theme_indices:
+    last_idx = top_theme_indices[-1]
+    lines[last_idx] = replace_theme_line(lines[last_idx], formatted)
+    for dup_idx in reversed(top_theme_indices[:-1]):
+        del lines[dup_idx]
+else:
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    lines.append(f"config:\n  THEME: {formatted}\n")
+
+cfg.parent.mkdir(parents=True, exist_ok=True)
+fd, tmp_name = tempfile.mkstemp(dir=str(cfg.parent), prefix=".config-tmp-")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.writelines(lines)
+    if existed:
+        shutil.copymode(cfg, tmp_name)
+    os.replace(tmp_name, cfg)
+except Exception:
+    try:
+        os.unlink(tmp_name)
+    except OSError:
+        pass
+    raise
+PYEOF
+
+printf 'TURING_INSTALLED_THEME=%s\n' "$name"
+
+if [ -n "${TURING_SYSTEMD_USER_SERVICE:-}" ]; then
+    printf 'TURING_METHOD=user-systemd\nTURING_SERVICE=%s\n' "$TURING_SYSTEMD_USER_SERVICE"
+    exit 0
+fi
+
+svc="${TURING_SYSTEMD_SERVICE:-}"
+real_root="$(readlink -f -- "$root" 2>/dev/null || printf '%s' "$root")"
+
+if [ -z "$svc" ] && command -v systemctl >/dev/null 2>&1; then
+    for cmdfile in $(grep -al 'main\.py' /proc/[0-9]*/cmdline 2>/dev/null || true); do
+        pid_dir="$(dirname -- "$cmdfile")"
+        if [ "$pid_dir" = "/proc/$$" ]; then
+            continue
+        fi
+        proc_cwd="$(readlink -f -- "$pid_dir/cwd" 2>/dev/null || true)"
+        proc_cmd="$(cat "$cmdfile" 2>/dev/null | tr '\0' ' ' || true)"
+        matched=0
+        if [ -n "$proc_cwd" ] && [ "$proc_cwd" = "$real_root" ]; then
+            matched=1
+        else
+            case "$proc_cmd" in
+                *"$root"/*|*"$real_root"/*) matched=1 ;;
+            esac
+        fi
+        if [ "$matched" -eq 1 ]; then
+            detected_svc="$(cat "$pid_dir/cgroup" 2>/dev/null | sed -n 's|.*/system\.slice/\([^/]*\.service\).*|\1|p' | head -n 1 || true)"
+            if [ -n "$detected_svc" ]; then
+                svc="$detected_svc"
+                break
+            fi
+        fi
+    done
+fi
+
+if [ -n "$svc" ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl restart -- "$svc"
+    printf 'TURING_METHOD=systemd\nTURING_SERVICE=%s\n' "$svc"
+    exit 0
+fi
+
+if command -v rc-service >/dev/null 2>&1 && [ -d /etc/init.d ]; then
+    rc_svc=""
+    for init_script in /etc/init.d/*; do
+        if [ -f "$init_script" ] && [ -x "$init_script" ] && grep -Fl -- "$real_root" "$init_script" >/dev/null 2>&1; then
+            rc_svc="$(basename -- "$init_script")"
+            break
+        fi
+    done
+    if [ -n "$rc_svc" ]; then
+        rc-service "$rc_svc" restart
+        printf 'TURING_METHOD=openrc\nTURING_SERVICE=%s\n' "$rc_svc"
+        exit 0
+    fi
+fi
+
+if [ ! -f "$root/theme-editor.py" ]; then
+    printf 'TURING_METHOD=config-only\n'
+    exit 0
+fi
+
+printf 'TURING_METHOD=editor\n'
+py=""
+py_mode="${TURING_PYTHON_MODE:-}"
+py_bin="${TURING_PYTHON_BIN:-}"
+
+if [ "$py_mode" = "uv" ] && [ -n "$py_bin" ]; then
+    if [ -x "$py_bin" ] || command -v "$py_bin" >/dev/null 2>&1; then
+        exec "$py_bin" run theme-editor.py "$name"
+    fi
+elif [ "$py_mode" = "poetry" ] && [ -n "$py_bin" ]; then
+    if [ -x "$py_bin" ] || command -v "$py_bin" >/dev/null 2>&1; then
+        exec "$py_bin" run python theme-editor.py "$name"
+    fi
+elif [ "$py_mode" = "venv" ] && [ -n "$py_bin" ]; then
+    if [ -x "$py_bin/bin/python3" ]; then
+        py="$py_bin/bin/python3"
+    elif [ -x "$py_bin/bin/python" ]; then
+        py="$py_bin/bin/python"
+    fi
+elif [ "$py_mode" = "bin" ] && [ -n "$py_bin" ]; then
+    if [ -x "$py_bin" ] || command -v "$py_bin" >/dev/null 2>&1; then
+        py="$py_bin"
+    fi
+fi
+
+if [ -z "$py" ]; then
+    for vdir in "$root/.venv" "$root/venv" "$root/env"; do
+        if [ -x "$vdir/bin/python3" ]; then
+            py="$vdir/bin/python3"
+            break
+        elif [ -x "$vdir/bin/python" ]; then
+            py="$vdir/bin/python"
+            break
+        fi
+    done
+fi
+
+if [ -z "$py" ]; then
+    for cfg in "$root"/*/pyvenv.cfg "$root"/.*/pyvenv.cfg; do
+        if [ -f "$cfg" ]; then
+            vdir="$(dirname -- "$cfg")"
+            if [ -x "$vdir/bin/python3" ]; then
+                py="$vdir/bin/python3"
+                break
+            elif [ -x "$vdir/bin/python" ]; then
+                py="$vdir/bin/python"
+                break
+            fi
+        fi
+    done
+fi
+
+if [ -z "$py" ]; then
+    real_root="$(readlink -f -- "$root" 2>/dev/null || printf '%s' "$root")"
+    for cmdfile in $(grep -al 'main\.py' /proc/[0-9]*/cmdline 2>/dev/null || true); do
+        pid_dir="$(dirname -- "$cmdfile")"
+        if [ "$pid_dir" = "/proc/$$" ]; then
+            continue
+        fi
+        proc_cwd="$(readlink -f -- "$pid_dir/cwd" 2>/dev/null || true)"
+        proc_cmd="$(cat "$cmdfile" 2>/dev/null | tr '\0' ' ' || true)"
+        matched=0
+        if [ -n "$proc_cwd" ] && [ "$proc_cwd" = "$real_root" ]; then
+            matched=1
+        else
+            case "$proc_cmd" in
+                *"$root"/*|*"$real_root"/*) matched=1 ;;
+            esac
+        fi
+        if [ "$matched" -eq 1 ]; then
+            proc_venv="$(cat "$pid_dir/environ" 2>/dev/null | tr '\0' '\n' | sed -n 's/^VIRTUAL_ENV=//p' | head -n 1 || true)"
+            if [ -n "$proc_venv" ]; then
+                if [ -x "$proc_venv/bin/python3" ]; then
+                    py="$proc_venv/bin/python3"
+                    break
+                elif [ -x "$proc_venv/bin/python" ]; then
+                    py="$proc_venv/bin/python"
+                    break
+                fi
+            fi
+            proc_exe="$(cat "$cmdfile" 2>/dev/null | tr '\0' '\n' | head -n 1 || true)"
+            case "$proc_exe" in
+                /*python*)
+                    if [ -x "$proc_exe" ]; then
+                        py="$proc_exe"
+                        break
+                    fi
+                    ;;
+            esac
+        fi
+    done
+fi
+
+if [ -z "$py" ] && [ -f "$root/pyproject.toml" ]; then
+    poetry_bin=""
+    if command -v poetry >/dev/null 2>&1; then
+        poetry_bin="poetry"
+    elif [ -x /root/.local/bin/poetry ]; then
+        poetry_bin="/root/.local/bin/poetry"
+    fi
+    if [ -n "$poetry_bin" ]; then
+        candidate="$("$poetry_bin" env info -e 2>/dev/null || true)"
+        if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+            py="$candidate"
+        fi
+    fi
+fi
+
+if [ -z "$py" ] && [ -f "$root/uv.lock" ]; then
+    uv_bin=""
+    if command -v uv >/dev/null 2>&1; then
+        uv_bin="uv"
+    elif [ -x /root/.local/bin/uv ]; then
+        uv_bin="/root/.local/bin/uv"
+    fi
+    if [ -n "$uv_bin" ]; then
+        exec "$uv_bin" run theme-editor.py "$name"
+    fi
+fi
+
+if [ -z "$py" ]; then
+    py="python3"
+fi
+exec "$py" theme-editor.py "$name"
+"##;
+
+const DISPLAY_ENV_VARS: [&str; 7] = [
+    "DISPLAY",
+    "XAUTHORITY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "LANG",
+    "LC_ALL",
+    "PYTHONPATH",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchError {
+    pub message: String,
+    pub details: Option<String>,
+}
+
+impl LaunchError {
+    pub fn simple(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            details: None,
+        }
+    }
+}
+
+struct XhostRootGuard {
+    revoke: bool,
+}
+
+impl XhostRootGuard {
+    fn acquire(elevate: bool) -> Self {
+        if !elevate {
+            return Self { revoke: false };
+        }
+        let has_display = env::var_os("DISPLAY").is_some_and(|value| !value.is_empty());
+        if !has_display {
+            return Self { revoke: false };
+        }
+        let Ok(status_out) = Command::new("xhost").output() else {
+            return Self { revoke: false };
+        };
+        if !status_out.status.success() {
+            return Self { revoke: false };
+        }
+        let current = String::from_utf8_lossy(&status_out.stdout);
+        if xhost_allows_local_root(&current) {
+            return Self { revoke: false };
+        }
+        let revoke = Command::new("xhost")
+            .arg("+SI:localuser:root")
+            .output()
+            .is_ok_and(|out| out.status.success());
+        Self { revoke }
+    }
+}
+
+impl Drop for XhostRootGuard {
+    fn drop(&mut self) {
+        if self.revoke {
+            let _ = Command::new("xhost").arg("-SI:localuser:root").output();
+        }
+    }
+}
+
+fn xhost_allows_local_root(output: &str) -> bool {
+    output.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed.eq_ignore_ascii_case("si:localuser:root")
+            || trimmed
+                .to_ascii_lowercase()
+                .contains("access control disabled")
+    })
+}
+
+pub struct InstallRequest {
+    pub root: PathBuf,
+    pub staged_dir: PathBuf,
+    pub folder_name: String,
+}
+
+pub fn is_running_as_root() -> bool {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .is_some_and(|status| parse_effective_uid(&status) == Some(0))
+}
+
+fn parse_effective_uid(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .and_then(|rest| rest.split_whitespace().nth(1))
+        .and_then(|euid| euid.parse::<u32>().ok())
+}
+
+fn display_env_pairs() -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    let mut has_xauthority = false;
+    for key in DISPLAY_ENV_VARS {
+        if let Ok(value) = env::var(key)
+            && !value.is_empty()
+        {
+            if key == "XAUTHORITY" {
+                has_xauthority = true;
+            }
+            pairs.push((key.to_owned(), value));
+        }
+    }
+    if !has_xauthority
+        && let Ok(home) = env::var("HOME")
+        && !home.is_empty()
+    {
+        let candidate = Path::new(&home).join(".Xauthority");
+        if candidate.is_file() {
+            pairs.push((
+                "XAUTHORITY".to_owned(),
+                candidate.to_string_lossy().into_owned(),
+            ));
+        }
+    }
+    pairs
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PythonCommand {
+    Binary(PathBuf),
+    VenvDir(PathBuf),
+    UvRun(PathBuf),
+    PoetryRun(PathBuf),
+}
+
+impl PythonCommand {
+    fn mode_and_bin(&self) -> (&'static str, String) {
+        match self {
+            Self::Binary(p) => ("bin", p.to_string_lossy().into_owned()),
+            Self::VenvDir(p) => ("venv", p.to_string_lossy().into_owned()),
+            Self::UvRun(p) => ("uv", p.to_string_lossy().into_owned()),
+            Self::PoetryRun(p) => ("poetry", p.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SystemdDiscovery {
+    service_name: Option<String>,
+    is_user_service: bool,
+    command: Option<PythonCommand>,
+    pythonpath: Option<String>,
+}
+
+fn default_systemd_dirs() -> Vec<(PathBuf, bool)> {
+    let mut dirs = vec![
+        (PathBuf::from("/etc/systemd/system"), false),
+        (PathBuf::from("/usr/lib/systemd/system"), false),
+        (PathBuf::from("/lib/systemd/system"), false),
+    ];
+    if let Ok(xdg) = env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        dirs.push((Path::new(&xdg).join("systemd").join("user"), true));
+    } else if let Ok(home) = env::var("HOME")
+        && !home.is_empty()
+    {
+        dirs.push((
+            Path::new(&home).join(".config").join("systemd").join("user"),
+            true,
+        ));
+    }
+    dirs
+}
+
+fn trim_trailing_slash(s: &str) -> &str {
+    if s == "/" {
+        s
+    } else {
+        s.trim_end_matches('/')
+    }
+}
+
+fn normalized_targets(root: &Path) -> Vec<String> {
+    let mut targets = Vec::new();
+    let raw = trim_trailing_slash(&root.to_string_lossy()).to_owned();
+    if !raw.is_empty() {
+        targets.push(raw);
+    }
+    if let Ok(canon) = fs::canonicalize(root) {
+        let canon_str = trim_trailing_slash(&canon.to_string_lossy()).to_owned();
+        if !canon_str.is_empty() && !targets.contains(&canon_str) {
+            targets.push(canon_str);
+        }
+    }
+    targets
+}
+
+fn discover_from_systemd(root: &Path) -> SystemdDiscovery {
+    discover_from_systemd_dirs(root, &default_systemd_dirs())
+}
+
+fn discover_from_systemd_dirs(root: &Path, dirs: &[(PathBuf, bool)]) -> SystemdDiscovery {
+    let targets = normalized_targets(root);
+    if targets.is_empty() {
+        return SystemdDiscovery::default();
+    }
+    for (dir, is_user) in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        let mut service_files: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("service"))
+            .collect();
+        service_files.sort();
+        for service_path in service_files {
+            let Ok(mut combined) = fs::read_to_string(&service_path) else {
+                continue;
+            };
+            if let Some(file_name) = service_path.file_name() {
+                let mut dropin_name = file_name.to_os_string();
+                dropin_name.push(".d");
+                let mut dropin_dirs = vec![dir.join(&dropin_name)];
+                if dir == Path::new("/usr/lib/systemd/system")
+                    || dir == Path::new("/lib/systemd/system")
+                {
+                    let etc_dropin = Path::new("/etc/systemd/system").join(&dropin_name);
+                    if !dropin_dirs.contains(&etc_dropin) {
+                        dropin_dirs.push(etc_dropin);
+                    }
+                }
+                for dropin_dir in dropin_dirs {
+                    let Ok(drop_entries) = fs::read_dir(&dropin_dir) else {
+                        continue;
+                    };
+                    let mut confs: Vec<PathBuf> = drop_entries
+                        .filter_map(Result::ok)
+                        .map(|entry| entry.path())
+                        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("conf"))
+                        .collect();
+                    confs.sort();
+                    for conf in confs {
+                        if let Ok(extra) = fs::read_to_string(&conf) {
+                            combined.push('\n');
+                            combined.push_str(&extra);
+                        }
+                    }
+                }
+            }
+            if let Some(mut found) = parse_systemd_unit(&combined, &targets) {
+                found.service_name = service_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned());
+                found.is_user_service = *is_user;
+                return found;
+            }
+        }
+    }
+    SystemdDiscovery::default()
+}
+
+fn join_systemd_continuations(content: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for raw_line in content.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if let Some(prefix) = line.strip_suffix('\\') {
+            current.push_str(prefix);
+            current.push(' ');
+        } else {
+            current.push_str(line);
+            lines.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+fn split_shell_tokens(input: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut chars = input.chars().peekable();
+    let mut quote: Option<char> = None;
+    let mut in_token = false;
+
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(q) if ch == q => {
+                quote = None;
+            }
+            Some('"') if ch == '\\' => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            Some(_) => {
+                current.push(ch);
+            }
+            None => match ch {
+                '\'' | '"' => {
+                    quote = Some(ch);
+                    in_token = true;
+                }
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                        in_token = true;
+                    }
+                }
+                c if c.is_whitespace() => {
+                    if in_token {
+                        tokens.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                c => {
+                    current.push(c);
+                    in_token = true;
+                }
+            },
+        }
+    }
+    if in_token {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn parse_systemd_env_assignments(value: &str) -> Vec<(String, String)> {
+    split_shell_tokens(value)
+        .into_iter()
+        .filter_map(|token| {
+            let (k, v) = token.split_once('=')?;
+            if k.is_empty() {
+                None
+            } else {
+                Some((k.to_owned(), v.to_owned()))
+            }
+        })
+        .collect()
+}
+
+fn exec_references_target(exec: &str, target: &str) -> bool {
+    let mut search_from = 0;
+    while let Some(rel) = exec[search_from..].find(target) {
+        let start = search_from + rel;
+        let end = start + target.len();
+        let before_ok = if start == 0 {
+            true
+        } else {
+            exec[..start].chars().next_back().is_some_and(|ch| {
+                ch.is_whitespace() || matches!(ch, '\'' | '"' | '=' | '-' | '@' | '+' | '!' | ':')
+            })
+        };
+        let after_ok = if end == exec.len() {
+            true
+        } else {
+            exec[end..].chars().next().is_some_and(|ch| {
+                ch == '/' || ch.is_whitespace() || matches!(ch, '\'' | '"' | ';' | '&' | '|')
+            })
+        };
+        if before_ok && after_ok {
+            return true;
+        }
+        search_from = start + 1;
+    }
+    false
+}
+
+fn path_basename(token: &str) -> &str {
+    token.rsplit('/').next().unwrap_or(token)
+}
+
+fn is_system_bin_dir(dir: &str) -> bool {
+    matches!(
+        dir,
+        "/usr/local/sbin" | "/usr/local/bin" | "/usr/sbin" | "/usr/bin" | "/sbin" | "/bin"
+    )
+}
+
+fn resolve_non_system_path(cmd: &str, env_path: Option<&str>) -> Option<PathBuf> {
+    let path_str = env_path?;
+    let mut first_custom: Option<PathBuf> = None;
+    for dir in path_str.split(':') {
+        let dir = dir.trim();
+        if dir.is_empty() || is_system_bin_dir(dir) {
+            continue;
+        }
+        let candidate = Path::new(dir).join(cmd);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if first_custom.is_none() {
+            first_custom = Some(candidate);
+        }
+    }
+    first_custom
+}
+
+fn resolve_cmd_path(cmd: &str, env_path: Option<&str>) -> PathBuf {
+    if cmd.contains('/') {
+        PathBuf::from(cmd)
+    } else if let Some(resolved) = resolve_non_system_path(cmd, env_path) {
+        resolved
+    } else {
+        PathBuf::from(cmd)
+    }
+}
+
+fn extract_python_from_shell_snippet(
+    snippet: &str,
+    env_path: Option<&str>,
+) -> Option<PythonCommand> {
+    let mut tokens = Vec::new();
+    for line in snippet.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        for part in line.split([';', '&', '|']) {
+            tokens.extend(split_shell_tokens(part));
+        }
+    }
+    for tok in &tokens {
+        if let Some(venv) = tok.strip_suffix("/bin/activate")
+            && !venv.is_empty()
+        {
+            return Some(PythonCommand::VenvDir(PathBuf::from(venv)));
+        }
+    }
+    for tok in &tokens {
+        if tok.contains('/') {
+            let base = path_basename(tok);
+            if base.starts_with("python") && !base.ends_with(".py") {
+                return Some(PythonCommand::Binary(PathBuf::from(tok)));
+            }
+        }
+    }
+    for pair in tokens.windows(2) {
+        let base = path_basename(&pair[0]);
+        if base == "uv" && pair[1] == "run" {
+            return Some(PythonCommand::UvRun(resolve_cmd_path(&pair[0], env_path)));
+        }
+        if base == "poetry" && pair[1] == "run" {
+            return Some(PythonCommand::PoetryRun(resolve_cmd_path(&pair[0], env_path)));
+        }
+    }
+    None
+}
+
+fn read_shebang_script(path: &str) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > 64 * 1024 {
+        return None;
+    }
+    let content = fs::read_to_string(path).ok()?;
+    if content.starts_with("#!") {
+        Some(content)
+    } else {
+        None
+    }
+}
+
+fn parse_systemd_unit(content: &str, targets: &[String]) -> Option<SystemdDiscovery> {
+    let mut in_service = false;
+    let mut working_dir: Option<String> = None;
+    let mut exec_starts: Vec<String> = Vec::new();
+    let mut env_entries: Vec<(String, String)> = Vec::new();
+
+    for line in join_systemd_continuations(content) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_service = trimmed == "[Service]";
+            continue;
+        }
+        if !in_service {
+            continue;
+        }
+        let Some((key, raw_val)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let val = raw_val.trim();
+        match key {
+            "WorkingDirectory" => {
+                let cleaned = val.trim_start_matches('-').trim_matches('"');
+                working_dir = (!cleaned.is_empty()).then(|| cleaned.to_owned());
+            }
+            "ExecStart" => {
+                if val.is_empty() {
+                    exec_starts.clear();
+                } else {
+                    exec_starts.push(val.to_owned());
+                }
+            }
+            "Environment" => {
+                if val.is_empty() {
+                    env_entries.clear();
+                } else {
+                    env_entries.extend(parse_systemd_env_assignments(val));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let wd_matches = working_dir
+        .as_deref()
+        .is_some_and(|wd| {
+            let norm = trim_trailing_slash(wd);
+            targets.iter().any(|t| t == norm)
+        });
+    let exec_matches = exec_starts
+        .iter()
+        .any(|exec| targets.iter().any(|t| exec_references_target(exec, t)));
+    if !wd_matches && !exec_matches {
+        return None;
+    }
+
+    let mut pythonpath: Option<String> = None;
+    let mut virtual_env: Option<String> = None;
+    let mut env_path: Option<String> = None;
+    for (k, v) in env_entries {
+        if v.is_empty() {
+            continue;
+        }
+        match k.as_str() {
+            "PYTHONPATH" => pythonpath = Some(v),
+            "VIRTUAL_ENV" => virtual_env = Some(v),
+            "PATH" => env_path = Some(v),
+            _ => {}
+        }
+    }
+
+    let mut command: Option<PythonCommand> = None;
+    if let Some(last_exec) = exec_starts.last() {
+        let mut tokens = split_shell_tokens(last_exec);
+        if let Some(first) = tokens.first_mut() {
+            let stripped = first
+                .trim_start_matches(['-', '@', '+', '!', ':'])
+                .to_owned();
+            *first = stripped;
+        }
+        let mut idx = 0;
+        while idx < tokens.len() {
+            let base = path_basename(&tokens[idx]);
+            if base == "env" {
+                idx += 1;
+                while idx < tokens.len() && tokens[idx].contains('=') && !tokens[idx].starts_with('-') {
+                    idx += 1;
+                }
+                continue;
+            }
+            if tokens[idx].contains('=') && !tokens[idx].starts_with('/') {
+                idx += 1;
+                continue;
+            }
+            break;
+        }
+        if let Some(cmd) = tokens.get(idx) {
+            let rest = &tokens[idx + 1..];
+            let base = path_basename(cmd);
+            if base == "uv" && rest.iter().any(|a| a == "run") {
+                command = Some(PythonCommand::UvRun(resolve_cmd_path(
+                    cmd,
+                    env_path.as_deref(),
+                )));
+            } else if base == "poetry" && rest.iter().any(|a| a == "run") {
+                command = Some(PythonCommand::PoetryRun(resolve_cmd_path(
+                    cmd,
+                    env_path.as_deref(),
+                )));
+            } else if base.starts_with("python") {
+                if cmd.contains('/') {
+                    command = Some(PythonCommand::Binary(PathBuf::from(cmd)));
+                } else if let Some(venv) = virtual_env.as_deref() {
+                    command = Some(PythonCommand::VenvDir(PathBuf::from(venv)));
+                } else if let Some(resolved) = resolve_non_system_path(cmd, env_path.as_deref()) {
+                    command = Some(PythonCommand::Binary(resolved));
+                } else if base != "python" && base != "python3" {
+                    command = Some(PythonCommand::Binary(PathBuf::from(cmd)));
+                }
+            } else if matches!(base, "sh" | "bash" | "zsh" | "dash") {
+                if let Some(c_pos) = rest.iter().position(|a| a == "-c")
+                    && let Some(snippet) = rest.get(c_pos + 1)
+                {
+                    command = extract_python_from_shell_snippet(snippet, env_path.as_deref());
+                }
+            } else if cmd.contains('/')
+                && let Some(script) = read_shebang_script(cmd)
+            {
+                command = extract_python_from_shell_snippet(&script, env_path.as_deref());
+            }
+        }
+    }
+
+    if command.is_none()
+        && let Some(venv) = virtual_env
+    {
+        command = Some(PythonCommand::VenvDir(PathBuf::from(venv)));
+    }
+
+    Some(SystemdDiscovery {
+        service_name: None,
+        is_user_service: false,
+        command,
+        pythonpath,
+    })
+}
+
+#[cfg(test)]
+pub fn build_command(request: &InstallRequest, elevate: bool) -> Command {
+    let systemd = discover_from_systemd(&request.root);
+    build_command_with_discovery(request, elevate, &systemd)
+}
+
+fn build_command_with_discovery(
+    request: &InstallRequest,
+    elevate: bool,
+    systemd: &SystemdDiscovery,
+) -> Command {
+    let mut env_pairs = display_env_pairs();
+    if let Some(svc) = &systemd.service_name {
+        let key = if systemd.is_user_service {
+            "TURING_SYSTEMD_USER_SERVICE"
+        } else {
+            "TURING_SYSTEMD_SERVICE"
+        };
+        env_pairs.push((key.to_owned(), svc.clone()));
+    }
+    if let Some(py_cmd) = &systemd.command {
+        let (mode, bin) = py_cmd.mode_and_bin();
+        env_pairs.push(("TURING_PYTHON_MODE".to_owned(), mode.to_owned()));
+        env_pairs.push(("TURING_PYTHON_BIN".to_owned(), bin));
+    }
+    if let Some(pp) = &systemd.pythonpath
+        && !env_pairs.iter().any(|(k, _)| k == "PYTHONPATH")
+    {
+        env_pairs.push(("PYTHONPATH".to_owned(), pp.clone()));
+    }
+    build_command_with_env(request, elevate, &env_pairs)
+}
+
+fn build_command_with_env(
+    request: &InstallRequest,
+    elevate: bool,
+    env_pairs: &[(String, String)],
+) -> Command {
+    let mut command = if elevate {
+        let mut cmd = Command::new("pkexec");
+        cmd.arg("env");
+        for (key, value) in env_pairs {
+            cmd.arg(format!("{key}={value}"));
+        }
+        cmd.arg("/bin/sh");
+        cmd
+    } else {
+        let mut cmd = Command::new("/bin/sh");
+        for (key, value) in env_pairs {
+            if matches!(
+                key.as_str(),
+                "TURING_PYTHON_MODE"
+                    | "TURING_PYTHON_BIN"
+                    | "PYTHONPATH"
+                    | "TURING_SYSTEMD_SERVICE"
+                    | "TURING_SYSTEMD_USER_SERVICE"
+            ) {
+                cmd.env(key, value);
+            }
+        }
+        cmd
+    };
+    command
+        .arg("-euc")
+        .arg(INSTALL_AND_TEST_SCRIPT)
+        .arg("--")
+        .arg(&request.root)
+        .arg(&request.staged_dir)
+        .arg(&request.folder_name);
+    command
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ScriptMarkers {
+    method: Option<String>,
+    service: Option<String>,
+    installed_theme: Option<String>,
+}
+
+fn parse_script_markers(stdout: &str) -> ScriptMarkers {
+    let mut markers = ScriptMarkers::default();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(val) = trimmed.strip_prefix("TURING_METHOD=") {
+            markers.method = (!val.is_empty()).then(|| val.to_owned());
+        } else if let Some(val) = trimmed.strip_prefix("TURING_SERVICE=") {
+            markers.service = (!val.is_empty()).then(|| val.to_owned());
+        } else if let Some(val) = trimmed.strip_prefix("TURING_INSTALLED_THEME=") {
+            markers.installed_theme = (!val.is_empty()).then(|| val.to_owned());
+        }
+    }
+    markers
+}
+
+fn classify_exit(
+    code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+    folder_name: &str,
+) -> Result<String, LaunchError> {
+    match code {
+        Some(0) => {
+            let markers = parse_script_markers(stdout);
+            let installed = markers.installed_theme.as_deref().unwrap_or(folder_name);
+            match markers.method.as_deref() {
+                Some("systemd") | Some("openrc") | Some("user-systemd") => {
+                    if let Some(service) = markers.service.as_deref() {
+                        Ok(tr!(
+                            PythonServiceRestarted,
+                            name = installed,
+                            service = service
+                        ))
+                    } else {
+                        Ok(tr!(PythonConfigUpdated, name = installed))
+                    }
+                }
+                Some("config-only") => Ok(tr!(PythonConfigUpdated, name = installed)),
+                _ => Ok(tr!(PythonLaunched, name = installed)),
+            }
+        }
+        Some(66) => Err(LaunchError::simple(tr!(PythonMissingPath))),
+        Some(126) => Err(LaunchError::simple(tr!(PythonElevationCancelled))),
+        Some(127) => Err(LaunchError::simple(tr!(PythonElevationFailed))),
+        other => {
+            let raw = if !stderr.trim().is_empty() {
+                stderr.trim()
+            } else {
+                stdout.trim()
+            };
+            let detail = raw
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| match other {
+                    Some(c) => format!("exit code {c}"),
+                    None => "terminated by signal".to_owned(),
+                });
+            let details = (!raw.is_empty() && raw != detail).then(|| raw.to_owned());
+            Err(LaunchError {
+                message: tr!(PythonLaunchError, error = detail),
+                details,
+            })
+        }
+    }
+}
+
+pub fn run_install_and_test(
+    request: InstallRequest,
+    _staging_guard: tempfile::TempDir,
+) -> Result<String, LaunchError> {
+    let elevate = !is_running_as_root();
+    let systemd = discover_from_systemd(&request.root);
+    let _xhost_guard = XhostRootGuard::acquire(elevate && systemd.service_name.is_none());
+    let mut command = build_command_with_discovery(&request, elevate, &systemd);
+    match command.output() {
+        Ok(output) => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if output.status.code() == Some(0) {
+                let markers = parse_script_markers(&stdout);
+                if markers.method.as_deref() == Some("user-systemd")
+                    && let Some(svc) = markers.service.as_deref()
+                {
+                    let installed = markers
+                        .installed_theme
+                        .as_deref()
+                        .unwrap_or(&request.folder_name);
+                    return match Command::new("systemctl")
+                        .args(["--user", "restart", "--", svc])
+                        .output()
+                    {
+                        Ok(restart_out) if restart_out.status.success() => Ok(tr!(
+                            PythonServiceRestarted,
+                            name = installed,
+                            service = svc
+                        )),
+                        Ok(restart_out) => {
+                            let r_out = String::from_utf8_lossy(&restart_out.stdout);
+                            let r_err = String::from_utf8_lossy(&restart_out.stderr);
+                            if !r_err.trim().is_empty() {
+                                eprintln!(
+                                    "systemctl --user restart {svc} failed:\n{}",
+                                    r_err.trim()
+                                );
+                            }
+                            classify_exit(restart_out.status.code(), &r_out, &r_err, installed)
+                        }
+                        Err(error) => {
+                            Err(LaunchError::simple(tr!(PythonLaunchError, error = error)))
+                        }
+                    };
+                }
+            }
+            let result = classify_exit(output.status.code(), &stdout, &stderr, &request.folder_name);
+            if result.is_err() && !stderr.trim().is_empty() {
+                eprintln!("turing install/restart failed:\n{}", stderr.trim());
+            }
+            result
+        }
+        Err(error) if elevate && error.kind() == io::ErrorKind::NotFound => {
+            Err(LaunchError::simple(tr!(PythonElevationUnavailable)))
+        }
+        Err(error) => Err(LaunchError::simple(tr!(PythonLaunchError, error = error))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn parses_effective_uid_from_proc_status() {
+        assert_eq!(parse_effective_uid("Name:\tapp\nUid:\t0\t0\t0\t0\n"), Some(0));
+        assert_eq!(
+            parse_effective_uid("Name:\tapp\nUid:\t1000\t1000\t1000\t1000\n"),
+            Some(1000)
+        );
+        assert_eq!(
+            parse_effective_uid("Name:\tapp\nUid:\t1000\t0\t1000\t1000\n"),
+            Some(0)
+        );
+        assert_eq!(parse_effective_uid("Name:\tapp\n"), None);
+    }
+
+    #[test]
+    fn builds_pkexec_command_with_display_env_and_safe_args() {
+        let request = InstallRequest {
+            root: PathBuf::from("/opt/turing 'python' dir"),
+            staged_dir: PathBuf::from("/tmp/export 'dir'"),
+            folder_name: "Mon Thème 'test'".into(),
+        };
+        let env_pairs = vec![
+            ("DISPLAY".into(), ":0".into()),
+            ("XAUTHORITY".into(), "/home/user/.Xauthority".into()),
+            ("WAYLAND_DISPLAY".into(), "wayland-0".into()),
+            ("XDG_RUNTIME_DIR".into(), "/run/user/1000".into()),
+        ];
+        let cmd = build_command_with_env(&request, true, &env_pairs);
+        assert_eq!(cmd.get_program(), OsStr::new("pkexec"));
+        let args: Vec<&str> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(args[0], "env");
+        assert!(args.contains(&"DISPLAY=:0"));
+        assert!(args.contains(&"XAUTHORITY=/home/user/.Xauthority"));
+        assert!(args.contains(&"WAYLAND_DISPLAY=wayland-0"));
+        assert!(args.contains(&"XDG_RUNTIME_DIR=/run/user/1000"));
+        let sep = args.iter().position(|&a| a == "--").unwrap();
+        assert_eq!(&args[sep - 3..sep], &["/bin/sh", "-euc", INSTALL_AND_TEST_SCRIPT]);
+        assert_eq!(
+            &args[sep + 1..],
+            &[
+                "/opt/turing 'python' dir",
+                "/tmp/export 'dir'",
+                "Mon Thème 'test'"
+            ]
+        );
+    }
+
+    #[test]
+    fn classifies_polkit_and_script_exit_codes() {
+        assert!(classify_exit(Some(0), "", "", "Demo").is_ok());
+        assert_eq!(
+            classify_exit(Some(66), "", "", "Demo").unwrap_err(),
+            LaunchError::simple(tr!(PythonMissingPath))
+        );
+        assert_eq!(
+            classify_exit(Some(126), "", "", "Demo").unwrap_err(),
+            LaunchError::simple(tr!(PythonElevationCancelled))
+        );
+        assert_eq!(
+            classify_exit(Some(127), "", "", "Demo").unwrap_err(),
+            LaunchError::simple(tr!(PythonElevationFailed))
+        );
+
+        let traceback = "Traceback (most recent call last):\n  File \"theme-editor.py\", line 12\n_tkinter.TclError: couldn't connect to display \":0\"\n";
+        let err = classify_exit(Some(1), "", traceback, "Demo").unwrap_err();
+        assert!(
+            err.message
+                .contains("_tkinter.TclError: couldn't connect to display \":0\""),
+            "unexpected error: {}",
+            err.message
+        );
+        assert!(
+            !err.message.contains("Traceback (most recent call last):"),
+            "should show last exception line instead of traceback header: {}",
+            err.message
+        );
+        assert_eq!(err.details.as_deref(), Some(traceback.trim()));
+
+        let stdout_err = classify_exit(Some(2), "first line\nfinal stdout error\n", "", "Demo")
+            .unwrap_err();
+        assert!(stdout_err.message.contains("final stdout error"));
+        assert_eq!(
+            stdout_err.details.as_deref(),
+            Some("first line\nfinal stdout error")
+        );
+
+        let systemd_ok = classify_exit(
+            Some(0),
+            "TURING_INSTALLED_THEME=Mon Thème\nTURING_METHOD=systemd\nTURING_SERVICE=turing.service\n",
+            "",
+            "Fallback",
+        )
+        .unwrap();
+        assert_eq!(
+            systemd_ok,
+            tr!(
+                PythonServiceRestarted,
+                name = "Mon Thème",
+                service = "turing.service"
+            )
+        );
+
+        let config_only_ok = classify_exit(
+            Some(0),
+            "TURING_INSTALLED_THEME=Cyber\nTURING_METHOD=config-only\n",
+            "",
+            "Fallback",
+        )
+        .unwrap();
+        assert_eq!(config_only_ok, tr!(PythonConfigUpdated, name = "Cyber"));
+
+        let editor_ok = classify_exit(
+            Some(0),
+            "TURING_INSTALLED_THEME=EditorTheme\nTURING_METHOD=editor\n",
+            "",
+            "Fallback",
+        )
+        .unwrap();
+        assert_eq!(editor_ok, tr!(PythonLaunched, name = "EditorTheme"));
+    }
+
+    #[test]
+    fn parses_xhost_local_root_access() {
+        assert!(xhost_allows_local_root(
+            "access control enabled, only authorized clients can connect\nSI:localuser:root\n"
+        ));
+        assert!(xhost_allows_local_root("  si:localuser:root  \n"));
+        assert!(xhost_allows_local_root(
+            "access control disabled, clients can connect from any host\n"
+        ));
+        assert!(!xhost_allows_local_root(
+            "access control enabled, only authorized clients can connect\nSI:localuser:cmagnani\n"
+        ));
+    }
+
+    #[test]
+    fn install_script_copies_deduplicates_and_launches_editor() {
+        let root_tmp = tempfile::tempdir().unwrap();
+        let root = root_tmp.path();
+        let themes = root.join("res").join("themes");
+        fs::create_dir_all(&themes).unwrap();
+        // Pre-populate an unmanaged theme to ensure upstream folders are never overwritten.
+        fs::create_dir_all(themes.join("Mon Thème")).unwrap();
+        fs::write(themes.join("Mon Thème").join("theme.yaml"), "upstream: true\n").unwrap();
+
+        // Fake theme-editor.py records cwd, arg, and verifies theme.yaml inside the copied theme.
+        fs::write(
+            root.join("theme-editor.py"),
+            r#"import os, sys
+from pathlib import Path
+name = sys.argv[1]
+cwd = Path.cwd()
+assert (cwd / "res" / "themes" / name / "theme.yaml").is_file()
+Path(cwd / "launch.log").write_text(f"{cwd}|{name}\n", encoding="utf-8")
+"#,
+        )
+        .unwrap();
+
+        let stage_tmp = tempfile::tempdir().unwrap();
+        let staged = stage_tmp.path().join("Mon Thème");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("theme.yaml"), "display:\n  DISPLAY_SIZE: '3.5\"'\n").unwrap();
+
+        let req = InstallRequest {
+            root: root.to_path_buf(),
+            staged_dir: staged.clone(),
+            folder_name: "Mon Thème".into(),
+        };
+
+        let out1 = build_command(&req, false).output().unwrap();
+        assert!(out1.status.success(), "stderr: {}", String::from_utf8_lossy(&out1.stderr));
+        assert!(themes.join("Mon Thème-2").join("theme.yaml").is_file());
+        assert_eq!(
+            fs::read_to_string(themes.join("Mon Thème").join("theme.yaml")).unwrap(),
+            "upstream: true\n"
+        );
+        let log1 = fs::read_to_string(root.join("launch.log")).unwrap();
+        assert_eq!(log1.trim(), format!("{}|Mon Thème-2", root.display()));
+        assert!(
+            fs::read_to_string(root.join("config.yaml"))
+                .unwrap()
+                .contains("THEME: 'Mon Thème-2'")
+        );
+
+        // Fresh theme name is managed in place on subsequent installs.
+        let fresh_req = InstallRequest {
+            root: root.to_path_buf(),
+            staged_dir: staged,
+            folder_name: "FreshTheme".into(),
+        };
+        let out2 = build_command(&fresh_req, false).output().unwrap();
+        assert!(out2.status.success(), "stderr: {}", String::from_utf8_lossy(&out2.stderr));
+        assert!(themes.join("FreshTheme").join(".turing-screen-design-managed").is_file());
+        let out3 = build_command(&fresh_req, false).output().unwrap();
+        assert!(out3.status.success(), "stderr: {}", String::from_utf8_lossy(&out3.stderr));
+        assert!(!themes.join("FreshTheme-2").exists());
+        assert!(
+            fs::read_to_string(root.join("config.yaml"))
+                .unwrap()
+                .contains("THEME: FreshTheme")
+        );
+    }
+
+    #[test]
+    fn install_script_updates_config_yaml_and_restarts_systemd_service() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root_tmp = tempfile::tempdir().unwrap();
+        let root = root_tmp.path();
+        let themes = root.join("res").join("themes");
+        fs::create_dir_all(&themes).unwrap();
+        fs::write(root.join("main.py"), "# stub\n").unwrap();
+        fs::write(
+            root.join("config.yaml"),
+            "# Global configuration\ndisplay:\n  REVISION: \"A\"\n  COM_PORT: \"AUTO\"\n\nconfig:\n  THEME: StaleDuplicate\n  COM_PORT: AUTO\n\n# Theme selection\n  THEME: \"3.5inchTheme2\" # active theme\n  HW_SENSORS: AUTO\n",
+        )
+        .unwrap();
+
+        let bin_tmp = tempfile::tempdir().unwrap();
+        let log_file = bin_tmp.path().join("systemctl.log");
+        let fake_systemctl = bin_tmp.path().join("systemctl");
+        fs::write(
+            &fake_systemctl,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n",
+                log_file.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_systemctl, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path_env = format!(
+            "{}:{}",
+            bin_tmp.path().display(),
+            env::var("PATH").unwrap_or_default()
+        );
+
+        let stage_tmp = tempfile::tempdir().unwrap();
+        let staged = stage_tmp.path().join("Mon Thème");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("theme.yaml"), "version: 1\n").unwrap();
+
+        let req = InstallRequest {
+            root: root.to_path_buf(),
+            staged_dir: staged.clone(),
+            folder_name: "Mon Thème".into(),
+        };
+        let env_pairs = vec![(
+            "TURING_SYSTEMD_SERVICE".to_owned(),
+            "turing-smart-screen.service".to_owned(),
+        )];
+
+        let out1 = build_command_with_env(&req, false, &env_pairs)
+            .env("PATH", &path_env)
+            .output()
+            .unwrap();
+        assert!(out1.status.success(), "stderr: {}", String::from_utf8_lossy(&out1.stderr));
+
+        let stdout1 = String::from_utf8_lossy(&out1.stdout);
+        let msg1 = classify_exit(out1.status.code(), &stdout1, "", &req.folder_name).unwrap();
+        assert_eq!(
+            msg1,
+            tr!(
+                PythonServiceRestarted,
+                name = "Mon Thème",
+                service = "turing-smart-screen.service"
+            )
+        );
+        assert!(
+            themes
+                .join("Mon Thème")
+                .join(".turing-screen-design-managed")
+                .is_file()
+        );
+        let cfg_text = fs::read_to_string(root.join("config.yaml")).unwrap();
+        assert_eq!(cfg_text.matches("THEME:").count(), 1, "config:\n{cfg_text}");
+        assert_eq!(
+            cfg_text,
+            "# Global configuration\ndisplay:\n  REVISION: \"A\"\n  COM_PORT: \"AUTO\"\n\nconfig:\n  COM_PORT: AUTO\n\n# Theme selection\n  THEME: 'Mon Thème' # active theme\n  HW_SENSORS: AUTO\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&log_file).unwrap().trim(),
+            "restart -- turing-smart-screen.service"
+        );
+
+        // Second install updates the managed theme in place and restarts again.
+        fs::write(staged.join("theme.yaml"), "version: 2\n").unwrap();
+        let out2 = build_command_with_env(&req, false, &env_pairs)
+            .env("PATH", &path_env)
+            .output()
+            .unwrap();
+        assert!(out2.status.success(), "stderr: {}", String::from_utf8_lossy(&out2.stderr));
+        assert!(!themes.join("Mon Thème-2").exists());
+        assert_eq!(
+            fs::read_to_string(themes.join("Mon Thème").join("theme.yaml")).unwrap(),
+            "version: 2\n"
+        );
+        assert_eq!(fs::read_to_string(&log_file).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    fn discovers_python_from_systemd_units() {
+        let target = Path::new("/opt/turing-smart-screen-python");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let sys_dir = tmp.path();
+        fs::write(
+            sys_dir.join("aaa-unrelated.service"),
+            "[Service]\nWorkingDirectory=/opt/other\nExecStart=/opt/other/venv/bin/python3 app.py\n",
+        )
+        .unwrap();
+        fs::write(
+            sys_dir.join("bbb-wrong-prefix.service"),
+            "[Service]\nWorkingDirectory=/opt/turing-smart-screen-python-old\nExecStart=/opt/old/bin/python3 main.py\n",
+        )
+        .unwrap();
+        fs::write(
+            sys_dir.join("turing.service"),
+            "[Service]\nWorkingDirectory=/opt/turing-smart-screen-python\nExecStart=-/root/turing-venv/bin/python3 main.py\n",
+        )
+        .unwrap();
+        let found = discover_from_systemd_dirs(target, &[(sys_dir.to_path_buf(), false)]);
+        assert_eq!(found.service_name.as_deref(), Some("turing.service"));
+        assert!(!found.is_user_service);
+        assert_eq!(
+            found.command,
+            Some(PythonCommand::Binary(PathBuf::from(
+                "/root/turing-venv/bin/python3"
+            )))
+        );
+
+        let found_user = discover_from_systemd_dirs(target, &[(sys_dir.to_path_buf(), true)]);
+        assert_eq!(found_user.service_name.as_deref(), Some("turing.service"));
+        assert!(found_user.is_user_service);
+
+        let dropin_dir = sys_dir.join("turing.service.d");
+        fs::create_dir_all(&dropin_dir).unwrap();
+        fs::write(
+            dropin_dir.join("override.conf"),
+            "[Service]\nExecStart=\nExecStart=/home/user/.local/bin/uv run main.py\n",
+        )
+        .unwrap();
+        let found_uv = discover_from_systemd_dirs(target, &[(sys_dir.to_path_buf(), false)]);
+        assert_eq!(found_uv.service_name.as_deref(), Some("turing.service"));
+        assert_eq!(
+            found_uv.command,
+            Some(PythonCommand::UvRun(PathBuf::from(
+                "/home/user/.local/bin/uv"
+            )))
+        );
+
+        let poetry_unit = "[Service]\nWorkingDirectory=/opt/turing-smart-screen-python\nExecStart=/root/.local/bin/poetry run python main.py\n";
+        let poetry = parse_systemd_unit(poetry_unit, &["/opt/turing-smart-screen-python".into()])
+            .unwrap();
+        assert_eq!(
+            poetry.command,
+            Some(PythonCommand::PoetryRun(PathBuf::from(
+                "/root/.local/bin/poetry"
+            )))
+        );
+
+        let shell_unit = "[Service]\nWorkingDirectory=/opt/turing-smart-screen-python\nExecStart=/bin/bash -c \"source /opt/myvenv/bin/activate && python main.py\"\n";
+        let shell = parse_systemd_unit(shell_unit, &["/opt/turing-smart-screen-python".into()])
+            .unwrap();
+        assert_eq!(
+            shell.command,
+            Some(PythonCommand::VenvDir(PathBuf::from("/opt/myvenv")))
+        );
+
+        let env_unit = "[Service]\nEnvironment=\"VIRTUAL_ENV=/opt/env2\" \"PYTHONPATH=/opt/extra\"\nExecStart=python3 /opt/turing-smart-screen-python/main.py\n";
+        let env_found =
+            parse_systemd_unit(env_unit, &["/opt/turing-smart-screen-python".into()]).unwrap();
+        assert_eq!(
+            env_found.command,
+            Some(PythonCommand::VenvDir(PathBuf::from("/opt/env2")))
+        );
+        assert_eq!(env_found.pythonpath.as_deref(), Some("/opt/extra"));
+    }
+
+    #[test]
+    fn install_script_uses_custom_pyvenv_and_python_hint() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root_tmp = tempfile::tempdir().unwrap();
+        let root = root_tmp.path();
+        fs::create_dir_all(root.join("res").join("themes")).unwrap();
+        fs::write(root.join("theme-editor.py"), "# stub\n").unwrap();
+
+        let venv_bin = root.join("my_custom_env").join("bin");
+        fs::create_dir_all(&venv_bin).unwrap();
+        fs::write(root.join("my_custom_env").join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        let venv_python = venv_bin.join("python");
+        fs::write(
+            &venv_python,
+            "#!/bin/sh\nprintf 'venv:%s|%s\\n' \"$1\" \"$2\" > used.log\n",
+        )
+        .unwrap();
+        fs::set_permissions(&venv_python, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let hint_tmp = tempfile::tempdir().unwrap();
+        let hint_python = hint_tmp.path().join("custom-py");
+        fs::write(
+            &hint_python,
+            "#!/bin/sh\nprintf 'hint:%s|%s\\n' \"$1\" \"$2\" > used.log\n",
+        )
+        .unwrap();
+        fs::set_permissions(&hint_python, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let stage_tmp = tempfile::tempdir().unwrap();
+        let staged = stage_tmp.path().join("Demo");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("theme.yaml"), "display: {}\n").unwrap();
+
+        let req = InstallRequest {
+            root: root.to_path_buf(),
+            staged_dir: staged,
+            folder_name: "Demo".into(),
+        };
+
+        let out_venv = build_command(&req, false).output().unwrap();
+        assert!(
+            out_venv.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out_venv.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("used.log")).unwrap().trim(),
+            "venv:theme-editor.py|Demo"
+        );
+
+        let env_pairs = vec![
+            ("TURING_PYTHON_MODE".to_owned(), "bin".to_owned()),
+            (
+                "TURING_PYTHON_BIN".to_owned(),
+                hint_python.to_string_lossy().into_owned(),
+            ),
+        ];
+        let out_hint = build_command_with_env(&req, false, &env_pairs)
+            .output()
+            .unwrap();
+        assert!(
+            out_hint.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out_hint.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("used.log")).unwrap().trim(),
+            "hint:theme-editor.py|Demo"
+        );
+    }
+}

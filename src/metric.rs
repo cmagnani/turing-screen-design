@@ -1,26 +1,28 @@
 use crate::i18n::{self, Message, tr};
 use crate::theme::Presentation;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scenario {
     Idle,
     Load,
     Maximum,
+    Live,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 3] = [Self::Idle, Self::Load, Self::Maximum];
+    pub const ALL: [Self; 4] = [Self::Idle, Self::Load, Self::Maximum, Self::Live];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Idle => tr!(PreviewIdle),
             Self::Load => tr!(PreviewLoad),
             Self::Maximum => tr!(PreviewMaximum),
+            Self::Live => tr!(PreviewLive),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Metric {
     Cpu,
     Gpu,
@@ -31,9 +33,15 @@ pub enum Metric {
     CpuFan,
     GpuFan,
     GpuMemoryUsed,
+    GpuMemoryPercent,
+    GpuFps,
     RamUsed,
     RamFree,
     RamTotal,
+    SwapPercent,
+    SwapUsed,
+    SwapFree,
+    SwapTotal,
     DiskPercent,
     DiskUsed,
     DiskFree,
@@ -42,6 +50,7 @@ pub enum Metric {
     EthernetUpload,
     WifiDownload,
     WifiUpload,
+    Ping,
     Date,
     Time,
     Uptime,
@@ -76,7 +85,7 @@ macro_rules! spec {
 
 impl Metric {
     pub const GROUPS: [&str; 7] = ["CPU", "GPU", "MEMORY", "DISK", "NET", "DATE", "UPTIME"];
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 30] = [
         Self::Cpu,
         Self::Gpu,
         Self::Ram,
@@ -86,9 +95,15 @@ impl Metric {
         Self::CpuFan,
         Self::GpuFan,
         Self::GpuMemoryUsed,
+        Self::GpuMemoryPercent,
+        Self::GpuFps,
         Self::RamUsed,
         Self::RamFree,
         Self::RamTotal,
+        Self::SwapPercent,
+        Self::SwapUsed,
+        Self::SwapFree,
+        Self::SwapTotal,
         Self::DiskPercent,
         Self::DiskUsed,
         Self::DiskFree,
@@ -97,6 +112,7 @@ impl Metric {
         Self::EthernetUpload,
         Self::WifiDownload,
         Self::WifiUpload,
+        Self::Ping,
         Self::Date,
         Self::Time,
         Self::Uptime,
@@ -203,6 +219,28 @@ impl Metric {
                 100,
                 Text
             ),
+            Self::GpuMemoryPercent => spec!(
+                MetricGpuMemoryPercent,
+                "VRAM %",
+                ["GPU", "MEMORY_PERCENT"],
+                "TEXT",
+                "50%",
+                "100%",
+                50.0,
+                100,
+                All
+            ),
+            Self::GpuFps => spec!(
+                MetricGpuFps,
+                "FPS GPU",
+                ["GPU", "FPS"],
+                "TEXT",
+                "60 FPS",
+                "999 FPS",
+                60.0,
+                144,
+                WithoutCircle
+            ),
             Self::RamUsed => spec!(
                 MetricRamUsed,
                 "RAM utilisée",
@@ -232,6 +270,50 @@ impl Metric {
                 "TOTAL",
                 "65536 M",
                 "999999 M",
+                0.0,
+                100,
+                Text
+            ),
+            Self::SwapPercent => spec!(
+                MetricSwapPercent,
+                "Swap %",
+                ["MEMORY", "SWAP"],
+                "PERCENT_TEXT",
+                "20%",
+                "100%",
+                20.0,
+                100,
+                All
+            ),
+            Self::SwapUsed => spec!(
+                MetricSwapUsed,
+                "Swap utilisé",
+                ["MEMORY", "SWAP"],
+                "USED",
+                "1024 M",
+                "99999 M",
+                0.0,
+                100,
+                Text
+            ),
+            Self::SwapFree => spec!(
+                MetricSwapFree,
+                "Swap libre",
+                ["MEMORY", "SWAP"],
+                "FREE",
+                "7168 M",
+                "99999 M",
+                0.0,
+                100,
+                Text
+            ),
+            Self::SwapTotal => spec!(
+                MetricSwapTotal,
+                "Swap total",
+                ["MEMORY", "SWAP"],
+                "TOTAL",
+                "8192 M",
+                "99999 M",
                 0.0,
                 100,
                 Text
@@ -324,6 +406,17 @@ impl Metric {
                 20_000,
                 TextAndHistory
             ),
+            Self::Ping => spec!(
+                MetricPing,
+                "Ping",
+                ["NET", "PING"],
+                "TEXT",
+                "18 ms",
+                "999 ms",
+                18.0,
+                150,
+                TextAndHistory
+            ),
             Self::Date => spec!(
                 MetricDate,
                 "Date",
@@ -382,7 +475,7 @@ impl Metric {
             Scenario::Idle => self
                 .idle_sample()
                 .map_or_else(|| self.spec().sample, |(text, _)| text),
-            Scenario::Load => self.spec().sample,
+            Scenario::Load | Scenario::Live => self.spec().sample,
             Scenario::Maximum => match self {
                 Self::Date => tr!(DateFitting),
                 Self::Uptime => tr!(UptimeFitting),
@@ -399,7 +492,7 @@ impl Metric {
             Scenario::Idle => self
                 .idle_sample()
                 .map_or_else(|| self.spec().number, |(_, value)| value),
-            Scenario::Load => self.spec().number,
+            Scenario::Load | Scenario::Live => self.spec().number,
             Scenario::Maximum => f64::from(self.scale_max()),
         };
         if style == Presentation::Bar {
@@ -420,8 +513,13 @@ impl Metric {
             Self::CpuFan => ("25%", 25.0),
             Self::GpuFan => ("0%", 0.0),
             Self::GpuMemoryUsed => ("2048 M", 0.0),
+            Self::GpuMemoryPercent => ("15%", 15.0),
+            Self::GpuFps => ("0 FPS", 0.0),
             Self::RamUsed => ("8192 M", 0.0),
             Self::RamFree => ("57344 M", 0.0),
+            Self::SwapPercent => ("0%", 0.0),
+            Self::SwapUsed => ("0 M", 0.0),
+            Self::Ping => ("12 ms", 12.0),
             Self::EthernetDownload
             | Self::EthernetUpload
             | Self::WifiDownload

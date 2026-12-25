@@ -1,6 +1,8 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use cairo::Context;
+use gtk::gdk;
 use gtk::prelude::*;
 
 use super::{
@@ -8,10 +10,28 @@ use super::{
     label, make_draggable, metric_appearance, module_face,
 };
 use crate::i18n::{self, Message, tr};
-use crate::theme::{Axis, Edge, Metric, ObjectOperation, Point};
+use crate::theme::{
+    Axis, Color, Edge, MAX_CORNER_RADIUS, MAX_SHAPE_LINE_WIDTH, Metric, ObjectOperation, Point,
+    Shape,
+};
 
 pub(super) const ESSENTIALS: &str = "essentials";
+pub(super) const DRAW: &str = "draw";
 type MetricGroup = (Message, &'static [Metric]);
+const DRAW_SWATCHES: [(&str, Message, Color); 12] = [
+    ("swatch-white", Message::White, [255, 255, 255]),
+    ("swatch-ice", Message::Ice, [230, 242, 255]),
+    ("swatch-blue", Message::Blue, [142, 175, 255]),
+    ("swatch-cyan", Message::Cyan, [56, 217, 245]),
+    ("swatch-mint", Message::Mint, [119, 227, 189]),
+    ("swatch-green", Message::Green, [74, 222, 128]),
+    ("swatch-yellow", Message::Yellow, [250, 204, 21]),
+    ("swatch-gold", Message::Gold, [255, 202, 123]),
+    ("swatch-orange", Message::Orange, [251, 146, 60]),
+    ("swatch-pink", Message::Pink, [255, 157, 179]),
+    ("swatch-red", Message::Red, [248, 113, 113]),
+    ("swatch-dark", Message::DarkSlate, [22, 33, 50]),
+];
 
 pub(super) fn arrange_button(name: &str, command: ObjectCommand) -> gtk::Button {
     let escaped_name = gtk::glib::markup_escape_text(name);
@@ -225,6 +245,7 @@ impl Ribbon {
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 5);
         content.append(&label_tile(editor, false));
         content.append(&background_tile(window, editor, false));
+        content.append(&image_layer_tile(window, editor, false));
         pages.push(self.add_page(
             ESSENTIALS,
             tr!(Essentials),
@@ -248,7 +269,14 @@ impl Ribbon {
                     ),
                     (
                         Message::RibbonGraphics,
-                        &[Gpu, GpuMemoryUsed, GpuTemperature, GpuFan],
+                        &[
+                            Gpu,
+                            GpuMemoryUsed,
+                            GpuMemoryPercent,
+                            GpuTemperature,
+                            GpuFan,
+                            GpuFps,
+                        ],
                     ),
                 ],
             ),
@@ -256,7 +284,19 @@ impl Ribbon {
                 "storage",
                 Message::MemoryAndDisk,
                 [
-                    (Message::RibbonMemory, &[Ram, RamUsed, RamFree, RamTotal]),
+                    (
+                        Message::RibbonMemory,
+                        &[
+                            Ram,
+                            RamUsed,
+                            RamFree,
+                            RamTotal,
+                            SwapPercent,
+                            SwapUsed,
+                            SwapFree,
+                            SwapTotal,
+                        ],
+                    ),
                     (
                         Message::RibbonDisk,
                         &[DiskPercent, DiskUsed, DiskFree, DiskTotal],
@@ -267,7 +307,10 @@ impl Ribbon {
                 "network",
                 Message::Network,
                 [
-                    (Message::RibbonEthernet, &[EthernetDownload, EthernetUpload]),
+                    (
+                        Message::RibbonEthernet,
+                        &[EthernetDownload, EthernetUpload, Ping],
+                    ),
                     (Message::RibbonWifi, &[WifiDownload, WifiUpload]),
                 ],
             ),
@@ -281,12 +324,32 @@ impl Ribbon {
             ),
         ];
         for (name, title, groups) in categories {
-            pages.push(self.add_page(
-                name,
-                i18n::text(title),
-                &groups.map(|(caption, blocks)| metrics(editor, caption, blocks)),
-            ));
+            if name == "clock" {
+                let mut g = groups
+                    .map(|(caption, blocks)| metrics(editor, caption, blocks))
+                    .to_vec();
+                let custom = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+                custom.append(&custom_metric_tile(editor));
+                g.push(group(tr!(CustomSensor), &custom));
+                pages.push(self.add_page(name, i18n::text(title), &g));
+            } else {
+                pages.push(self.add_page(
+                    name,
+                    i18n::text(title),
+                    &groups.map(|(caption, blocks)| metrics(editor, caption, blocks)),
+                ));
+            }
         }
+        pages.push(self.add_page(
+            DRAW,
+            tr!(RibbonDraw),
+            &[
+                shapes_group(editor),
+                draw_style_group(editor),
+                draw_colors_group(editor),
+                group(tr!(ImageLayer), &image_layer_tile(window, editor, false)),
+            ],
+        ));
         pages
     }
 }
@@ -371,6 +434,224 @@ pub(super) fn label_tile(editor: &Rc<Editor>, compact: bool) -> gtk::Button {
         "",
         compact,
     )
+}
+
+pub(super) fn custom_metric_tile(editor: &Rc<Editor>) -> gtk::Button {
+    draggable_tile(
+        editor,
+        Tile::CustomMetric,
+        tr!(CustomSensor),
+        Icon::Blocks,
+        "",
+        false,
+    )
+}
+
+pub(super) fn shape_tile(editor: &Rc<Editor>, shape: Shape, compact: bool) -> gtk::Button {
+    draggable_tile(
+        editor,
+        Tile::Shape(shape),
+        shape.label(),
+        shape_icon(shape),
+        "",
+        compact,
+    )
+}
+
+fn shape_icon(shape: Shape) -> Icon {
+    match shape {
+        Shape::Square => Icon::ShapeSquare,
+        Shape::Circle => Icon::ShapeCircle,
+        Shape::Line => Icon::ShapeLine,
+    }
+}
+
+fn shapes_group(editor: &Rc<Editor>) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    row.set_homogeneous(true);
+    for shape in [Shape::Square, Shape::Circle, Shape::Line] {
+        row.append(&shape_tile(editor, shape, false));
+    }
+    group(tr!(RibbonShapes), &row)
+}
+
+fn draw_style_group(editor: &Rc<Editor>) -> gtk::Box {
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    box_.set_valign(gtk::Align::Center);
+    let filled = gtk::CheckButton::with_label(tr!(ShapeFilled));
+    filled.set_active(editor.draw_filled.get());
+    filled.set_focus_on_click(false);
+    let edit = Rc::downgrade(editor);
+    filled.connect_toggled(move |button| {
+        if let Some(editor) = edit.upgrade() {
+            editor.set_draw_filled(button.is_active());
+        }
+    });
+    box_.append(&filled);
+
+    let thickness_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let thickness = gtk::SpinButton::with_range(1.0, f64::from(MAX_SHAPE_LINE_WIDTH), 1.0);
+    thickness.set_width_chars(3);
+    thickness.set_value(f64::from(
+        editor.draw_line_width.get().clamp(1, MAX_SHAPE_LINE_WIDTH),
+    ));
+    let thickness_label = label(tr!(ShapeLineWidth), "secondary");
+    thickness_label.set_mnemonic_widget(Some(&thickness));
+    let edit = Rc::downgrade(editor);
+    thickness.connect_value_changed(move |spin| {
+        if let Some(editor) = edit.upgrade() {
+            editor.set_draw_line_width(spin.value_as_int());
+        }
+    });
+    thickness_row.append(&thickness_label);
+    thickness_row.append(&thickness);
+    box_.append(&thickness_row);
+
+    let extra_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let opacity = gtk::SpinButton::with_range(0.0, 100.0, 5.0);
+    opacity.set_width_chars(3);
+    opacity.set_value((f64::from(editor.draw_alpha.get()) / 255.0 * 100.0).round());
+    opacity.set_tooltip_text(Some(tr!(ShapeOpacity)));
+    let edit = Rc::downgrade(editor);
+    opacity.connect_value_changed(move |spin| {
+        if let Some(editor) = edit.upgrade() {
+            let alpha = (spin.value().clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8;
+            editor.set_draw_alpha(alpha);
+        }
+    });
+    let radius = gtk::SpinButton::with_range(0.0, f64::from(MAX_CORNER_RADIUS), 2.0);
+    radius.set_width_chars(3);
+    radius.set_value(f64::from(editor.draw_corner_radius.get()));
+    radius.set_tooltip_text(Some(tr!(ShapeCornerRadius)));
+    let edit = Rc::downgrade(editor);
+    radius.connect_value_changed(move |spin| {
+        if let Some(editor) = edit.upgrade() {
+            editor.set_draw_corner_radius(spin.value_as_int());
+        }
+    });
+    extra_row.append(&label(tr!(ShapeOpacity), "secondary"));
+    extra_row.append(&opacity);
+    extra_row.append(&label(tr!(ShapeCornerRadius), "secondary"));
+    extra_row.append(&radius);
+    box_.append(&extra_row);
+
+    group(tr!(BlockStyle), &box_)
+}
+
+pub(super) fn image_layer_tile(
+    window: &gtk::ApplicationWindow,
+    editor: &Rc<Editor>,
+    compact: bool,
+) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("module-tile");
+    button.add_css_class("action-tile");
+    if compact {
+        button.add_css_class("compact-tile");
+    }
+    button.set_child(Some(&module_face(
+        tr!(InsertImage),
+        Icon::Image,
+        "",
+    )));
+    button.set_tooltip_text(Some(tr!(InsertImage)));
+    button.set_focus_on_click(false);
+    connect_file_button(&button, window, editor, FileCommand::ImageLayer);
+    button
+}
+
+fn draw_colors_group(editor: &Rc<Editor>) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row.set_valign(gtk::Align::Center);
+    let grid = gtk::Grid::builder()
+        .row_spacing(4)
+        .column_spacing(4)
+        .valign(gtk::Align::Center)
+        .build();
+    let current = editor.draw_color.get();
+    let [red, green, blue] = current.map(|channel| f32::from(channel) / 255.0);
+    let color_button = gtk::ColorButton::builder()
+        .title(tr!(DrawColor))
+        .use_alpha(false)
+        .rgba(&gdk::RGBA::new(red, green, blue, 1.0))
+        .valign(gtk::Align::Center)
+        .build();
+    color_button.set_tooltip_text(Some(tr!(ChooseDrawColor)));
+
+    let syncing = Rc::new(Cell::new(false));
+    let swatch_buttons: Rc<Vec<(Color, gtk::Button)>> = Rc::new(
+        DRAW_SWATCHES
+            .into_iter()
+            .enumerate()
+            .map(|(index, (class, name, color))| {
+                let button = gtk::Button::new();
+                button.add_css_class("draw-swatch");
+                button.add_css_class(class);
+                button.set_focus_on_click(false);
+                if color == current {
+                    button.add_css_class("active-swatch");
+                }
+                button.set_tooltip_text(Some(i18n::text(name)));
+                make_draggable(&button, Tile::Color(color));
+                grid.attach(&button, (index % 6) as i32, (index / 6) as i32, 1, 1);
+                (color, button)
+            })
+            .collect(),
+    );
+
+    for (color, button) in swatch_buttons.iter() {
+        let color = *color;
+        let edit = Rc::downgrade(editor);
+        let picker = color_button.downgrade();
+        let swatches = Rc::downgrade(&swatch_buttons);
+        let guard = syncing.clone();
+        button.connect_clicked(move |_| {
+            if let Some(swatches) = swatches.upgrade() {
+                update_active_swatch(&swatches, color);
+            }
+            if let Some(picker) = picker.upgrade() {
+                let [r, g, b] = color.map(|channel| f32::from(channel) / 255.0);
+                guard.set(true);
+                picker.set_rgba(&gdk::RGBA::new(r, g, b, 1.0));
+                guard.set(false);
+            }
+            if let Some(editor) = edit.upgrade() {
+                editor.set_draw_color(color);
+            }
+        });
+    }
+
+    let edit = Rc::downgrade(editor);
+    let swatches = Rc::downgrade(&swatch_buttons);
+    let guard = syncing;
+    color_button.connect_color_set(move |button| {
+        if guard.get() {
+            return;
+        }
+        let rgba = button.rgba();
+        let color =
+            [rgba.red(), rgba.green(), rgba.blue()].map(|channel| (channel * 255.0).round() as u8);
+        if let Some(swatches) = swatches.upgrade() {
+            update_active_swatch(&swatches, color);
+        }
+        if let Some(editor) = edit.upgrade() {
+            editor.set_draw_color(color);
+        }
+    });
+
+    row.append(&grid);
+    row.append(&color_button);
+    group(tr!(Colors), &row)
+}
+
+fn update_active_swatch(swatches: &[(Color, gtk::Button)], active: Color) {
+    for &(color, ref button) in swatches {
+        if color == active {
+            button.add_css_class("active-swatch");
+        } else {
+            button.remove_css_class("active-swatch");
+        }
+    }
 }
 
 fn draggable_tile(

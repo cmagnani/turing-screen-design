@@ -38,6 +38,7 @@ pub(super) enum Icon {
     NewDocument,
     FolderOpen,
     Folder,
+    Save,
     Export,
     Undo,
     Settings,
@@ -52,11 +53,28 @@ pub(super) enum Icon {
     ChevronRight,
     Close,
     Refresh,
+    // Shapes (3)
+    ShapeSquare,
+    ShapeCircle,
+    ShapeLine,
+    // Extended UI actions (12)
+    Redo,
+    Copy,
+    Paste,
+    Eye,
+    EyeOff,
+    Lock,
+    Unlock,
+    Grid,
+    Eyedropper,
+    Template,
+    History,
+    Play,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 43] = [
+    pub(super) const ALL: [Self; 59] = [
         Self::Cpu,
         Self::CpuFrequency,
         Self::Gpu,
@@ -86,6 +104,7 @@ impl Icon {
         Self::NewDocument,
         Self::FolderOpen,
         Self::Folder,
+        Self::Save,
         Self::Export,
         Self::Undo,
         Self::Settings,
@@ -100,6 +119,21 @@ impl Icon {
         Self::ChevronRight,
         Self::Close,
         Self::Refresh,
+        Self::ShapeSquare,
+        Self::ShapeCircle,
+        Self::ShapeLine,
+        Self::Redo,
+        Self::Copy,
+        Self::Paste,
+        Self::Eye,
+        Self::EyeOff,
+        Self::Lock,
+        Self::Unlock,
+        Self::Grid,
+        Self::Eyedropper,
+        Self::Template,
+        Self::History,
+        Self::Play,
     ];
 }
 
@@ -499,6 +533,26 @@ pub(super) fn draw(context: &Context, glyph: Icon) -> Result<(), cairo::Error> {
             );
             context.stroke()
         }
+        Icon::Save => {
+            // Classic floppy disk outline with top shutter and bottom label.
+            line(
+                context,
+                &[
+                    (3.0, 2.8),
+                    (12.4, 2.8),
+                    (15.0, 5.4),
+                    (15.0, 15.2),
+                    (3.0, 15.2),
+                    (3.0, 2.8),
+                ],
+            );
+            line(context, &[(5.6, 2.8), (5.6, 6.8), (11.8, 6.8), (11.8, 2.8)]);
+            line(
+                context,
+                &[(5.2, 15.2), (5.2, 10.2), (12.8, 10.2), (12.8, 15.2)],
+            );
+            context.stroke()
+        }
         Icon::Export => {
             // Tray + upward arrow.
             line(context, &[(3.0, 10.8), (3.0, 14.6), (15.0, 14.6), (15.0, 10.8)]);
@@ -633,6 +687,106 @@ pub(super) fn draw(context: &Context, glyph: Icon) -> Result<(), cairo::Error> {
             let ax = 9.0 + end.cos() * 5.8;
             let ay = 9.0 + end.sin() * 5.8;
             line(context, &[(ax, ay - 3.2), (ax, ay), (ax - 3.2, ay)]);
+            context.stroke()
+        }
+        Icon::ShapeSquare => {
+            context.rectangle(3.2, 3.2, 11.6, 11.6);
+            context.stroke()
+        }
+        Icon::ShapeCircle => {
+            arc(context, 9.0, 9.0, 5.8, 0.0, TAU);
+            context.stroke()
+        }
+        Icon::ShapeLine => {
+            line(context, &[(3.5, 14.5), (14.5, 3.5)]);
+            arc(context, 3.5, 14.5, 1.1, 0.0, TAU);
+            arc(context, 14.5, 3.5, 1.1, 0.0, TAU);
+            context.stroke()
+        }
+        Icon::Redo => {
+            line(context, &[(11.6, 3.6), (15.0, 7.0), (11.6, 10.4)]);
+            context.move_to(14.8, 7.0);
+            context.line_to(7.4, 7.0);
+            context.arc_negative(7.4, 11.0, 4.0, -FRAC_PI_2, FRAC_PI_2);
+            context.line_to(10.0, 15.0);
+            context.stroke()
+        }
+        Icon::Copy => {
+            rounded_rect(context, 6.2, 6.2, 8.6, 9.0, 1.2);
+            line(
+                context,
+                &[(11.6, 6.2), (11.6, 3.0), (3.2, 3.0), (3.2, 11.8), (6.2, 11.8)],
+            );
+            context.stroke()
+        }
+        Icon::Paste => {
+            rounded_rect(context, 3.6, 4.2, 10.8, 11.2, 1.2);
+            rounded_rect(context, 6.6, 2.4, 4.8, 3.0, 0.8);
+            line(context, &[(6.4, 9.4), (11.6, 9.4)]);
+            line(context, &[(6.4, 12.2), (10.2, 12.2)]);
+            context.stroke()
+        }
+        Icon::Eye => {
+            context.move_to(2.0, 9.0);
+            context.curve_to(5.2, 4.2, 12.8, 4.2, 16.0, 9.0);
+            context.curve_to(12.8, 13.8, 5.2, 13.8, 2.0, 9.0);
+            context.close_path();
+            circle(context, 9.0, 9.0, 2.4);
+            context.stroke()
+        }
+        Icon::EyeOff => {
+            context.move_to(2.0, 9.0);
+            context.curve_to(5.2, 4.2, 12.8, 4.2, 16.0, 9.0);
+            context.curve_to(12.8, 13.8, 5.2, 13.8, 2.0, 9.0);
+            context.close_path();
+            line(context, &[(3.2, 14.8), (14.8, 3.2)]);
+            context.stroke()
+        }
+        Icon::Lock => {
+            rounded_rect(context, 4.2, 8.2, 9.6, 7.2, 1.3);
+            context.move_to(6.2, 8.2);
+            context.line_to(6.2, 5.8);
+            context.arc(9.0, 5.8, 2.8, PI, TAU);
+            context.line_to(11.8, 8.2);
+            context.stroke()?;
+            dot(context, 9.0, 11.8, 0.9)
+        }
+        Icon::Unlock => {
+            rounded_rect(context, 4.2, 8.2, 9.6, 7.2, 1.3);
+            context.move_to(6.2, 8.2);
+            context.line_to(6.2, 5.4);
+            context.arc(9.0, 5.4, 2.8, PI, -0.35);
+            context.stroke()?;
+            dot(context, 9.0, 11.8, 0.9)
+        }
+        Icon::Grid => {
+            rounded_rect(context, 3.0, 3.0, 12.0, 12.0, 1.2);
+            line(context, &[(7.0, 3.0), (7.0, 15.0)]);
+            line(context, &[(11.0, 3.0), (11.0, 15.0)]);
+            line(context, &[(3.0, 7.0), (15.0, 7.0)]);
+            line(context, &[(3.0, 11.0), (15.0, 11.0)]);
+            context.stroke()
+        }
+        Icon::Eyedropper => {
+            line(context, &[(3.4, 14.6), (6.4, 13.6), (13.4, 6.6), (11.4, 4.6), (4.4, 11.6), (3.4, 14.6)]);
+            line(context, &[(9.8, 3.8), (14.2, 8.2)]);
+            line(context, &[(12.2, 5.8), (14.4, 3.6)]);
+            context.stroke()
+        }
+        Icon::Template => {
+            rounded_rect(context, 2.6, 3.2, 12.8, 11.6, 1.2);
+            line(context, &[(2.6, 7.0), (15.4, 7.0)]);
+            line(context, &[(7.2, 7.0), (7.2, 14.8)]);
+            context.stroke()
+        }
+        Icon::History => {
+            arc(context, 9.0, 9.0, 5.8, -PI * 0.75, PI * 0.9);
+            line(context, &[(2.4, 6.0), (3.4, 9.4), (6.8, 8.4)]);
+            line(context, &[(9.0, 5.6), (9.0, 9.2), (11.8, 10.8)]);
+            context.stroke()
+        }
+        Icon::Play => {
+            line(context, &[(5.2, 3.4), (14.4, 9.0), (5.2, 14.6), (5.2, 3.4)]);
             context.stroke()
         }
     }

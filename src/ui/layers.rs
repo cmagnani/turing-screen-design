@@ -7,7 +7,7 @@ use gtk::{gdk, glib};
 
 use super::{Editor, Icon, Tile, icon, label, make_draggable, metric_appearance, wrapping_label};
 use crate::i18n::tr;
-use crate::theme::{Content, Element, Layer, LayerDrop, Theme};
+use crate::theme::{Content, Element, Layer, LayerDrop, Shape, Theme};
 
 pub(super) struct LayerTree {
     widget: gtk::Box,
@@ -51,9 +51,15 @@ impl LayerTree {
             let glyph = match item.content {
                 Content::Label(_) => Icon::Text,
                 Content::Metric(metric, _) => metric_appearance(metric).0,
+                Content::Shape(Shape::Square, _) => Icon::ShapeSquare,
+                Content::Shape(Shape::Circle, _) => Icon::ShapeCircle,
+                Content::Shape(Shape::Line, _) => Icon::ShapeLine,
+                Content::Image { .. } => Icon::Image,
+                Content::CustomMetric(_) => Icon::Blocks,
             };
             let row = self.row(
                 editor,
+                theme,
                 Layer::Item(item.element()),
                 &item.layer_name(),
                 glyph,
@@ -62,7 +68,7 @@ impl LayerTree {
                 row.add_css_class("layer-child");
                 branches
                     .entry(group)
-                    .or_insert_with(|| self.branch(editor, group, &theme.group_name(group)))
+                    .or_insert_with(|| self.branch(editor, theme, group, &theme.group_name(group)))
                     .append(&row);
             } else {
                 self.widget.append(&row);
@@ -82,6 +88,7 @@ impl LayerTree {
         if let Some(background) = &theme.background {
             self.widget.append(&self.row(
                 editor,
+                theme,
                 Layer::Item(Element::Background),
                 background.layer_name(),
                 Icon::Image,
@@ -114,10 +121,10 @@ impl LayerTree {
         }
     }
 
-    fn branch(&self, editor: &Rc<Editor>, group: i32, title: &str) -> gtk::Box {
+    fn branch(&self, editor: &Rc<Editor>, theme: &Theme, group: i32, title: &str) -> gtk::Box {
         let branch = gtk::Box::new(gtk::Orientation::Vertical, 3);
         branch.add_css_class("layer-branch");
-        let row = self.row(editor, Layer::Group(group), title, Icon::Folder);
+        let row = self.row(editor, theme, Layer::Group(group), title, Icon::Folder);
         row.add_css_class("layer-group");
         let children = gtk::Box::new(gtk::Orientation::Vertical, 3);
         children.add_css_class("layer-children");
@@ -142,15 +149,19 @@ impl LayerTree {
         children
     }
 
-    fn row(&self, editor: &Rc<Editor>, layer: Layer, name: &str, glyph: Icon) -> gtk::Box {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    fn row(&self, editor: &Rc<Editor>, theme: &Theme, layer: Layer, name: &str, glyph: Icon) -> gtk::Box {
+        let hidden = !theme.is_layer_visible(layer);
+        let locked = theme.is_layer_locked(layer);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         row.add_css_class("layer-row");
+        set_class(&row, "layer-hidden", hidden);
+        set_class(&row, "layer-locked", locked);
         row.set_focusable(true);
         row.append(&icon(glyph, 15));
         let name = label(name, "layer-name");
         name.set_hexpand(true);
         name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        name.set_max_width_chars(18);
+        name.set_max_width_chars(14);
         let entry = gtk::Entry::builder()
             .width_chars(2)
             .max_width_chars(14)
@@ -166,6 +177,47 @@ impl LayerTree {
         title.add_child(&entry);
         title.set_visible_child(&name);
         row.append(&title);
+
+        let vis_button = gtk::Button::new();
+        vis_button.add_css_class("layer-action");
+        vis_button.set_focus_on_click(false);
+        vis_button.set_child(Some(&icon(
+            if hidden { Icon::EyeOff } else { Icon::Eye },
+            13,
+        )));
+        vis_button.set_tooltip_text(Some(if hidden {
+            tr!(ShowLayer)
+        } else {
+            tr!(HideLayer)
+        }));
+        let edit_vis = Rc::downgrade(editor);
+        vis_button.connect_clicked(move |_| {
+            if let Some(editor) = edit_vis.upgrade() {
+                editor.toggle_layer_visible(layer);
+            }
+        });
+        row.append(&vis_button);
+
+        let lock_button = gtk::Button::new();
+        lock_button.add_css_class("layer-action");
+        lock_button.set_focus_on_click(false);
+        lock_button.set_child(Some(&icon(
+            if locked { Icon::Lock } else { Icon::Unlock },
+            13,
+        )));
+        lock_button.set_tooltip_text(Some(if locked {
+            tr!(UnlockLayer)
+        } else {
+            tr!(LockLayer)
+        }));
+        let edit_lock = Rc::downgrade(editor);
+        lock_button.connect_clicked(move |_| {
+            if let Some(editor) = edit_lock.upgrade() {
+                editor.toggle_layer_locked(layer);
+            }
+        });
+        row.append(&lock_button);
+
         row.append(&icon(Icon::DragHandle, 15));
         row.set_has_tooltip(true);
         let name_ref = name.downgrade();
@@ -282,7 +334,7 @@ fn connect_rename(
         title.set_visible_child(&name);
         row.grab_focus();
         editor.update_selection();
-        editor.save_soon();
+        editor.update_save_state();
         editor.message("", false);
     });
 

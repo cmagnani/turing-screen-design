@@ -11,7 +11,7 @@ use gtk::prelude::*;
 
 use crate::i18n::tr;
 use crate::project::{Project, sha256};
-use crate::render::{METRIC_LABEL, MONITOR_FONT, draw_backdrop, item_font_size};
+use crate::render::{METRIC_LABEL, MONITOR_FONT, draw_backdrop, draw_preview_surface, item_font_size};
 use crate::theme::{
     Color, Content, Element, Item, Metric, Presentation, Rect, TextAlign, Theme, VerticalAlign,
     radial_text_rect, radial_width, text_anchor,
@@ -29,7 +29,7 @@ pub struct Issue {
 
 pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
     let mut issues: Vec<Issue> = Vec::new();
-    if theme.is_empty() {
+    if !theme.has_visible_content() {
         issues.push(Issue {
             message: tr!(EmptyExport).into(),
             elements: Vec::new(),
@@ -37,7 +37,27 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
     }
 
     let mut slots = HashMap::new();
+    let mut custom_slots = HashMap::new();
     for item in &theme.items {
+        if !item.visible {
+            continue;
+        }
+        if let Content::CustomMetric(sensor) = &item.content {
+            let (first, issue_index) = custom_slots
+                .entry((sensor.name.as_str(), sensor.presentation))
+                .or_insert((item.element(), None));
+            if *first != item.element() {
+                let index = *issue_index.get_or_insert_with(|| {
+                    issues.push(Issue {
+                        message: tr!(DuplicateExportMetric, item = item.name()),
+                        elements: vec![*first],
+                    });
+                    issues.len() - 1
+                });
+                issues[index].elements.push(item.element());
+            }
+            continue;
+        }
         let Content::Metric(metric, presentation) = item.content else {
             continue;
         };
@@ -56,7 +76,7 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
         }
     }
     for item in &theme.items {
-        if !theme.profile.is_visible(item.rect) {
+        if item.visible && !theme.profile.is_visible(item.rect) {
             issues.push(Issue {
                 message: tr!(ItemOutsideVisibleArea, item = item.name()),
                 elements: vec![item.element()],
@@ -113,6 +133,13 @@ pub fn export(
     fs::write(staging.path().join(BACKGROUND), background)?;
     fs::write(staging.path().join(EDITABLE_PROJECT), snapshot.as_bytes())?;
     fs::write(staging.path().join("theme.yaml"), yaml)?;
+    // Generate preview.png without altering the three editable-export checksums above.
+    if let Ok(preview_surface) = draw_preview_surface(theme, crate::metric::Scenario::Load) {
+        let mut preview_png = Vec::new();
+        if preview_surface.write_to_png(&mut preview_png).is_ok() {
+            let _ = fs::write(staging.path().join("preview.png"), preview_png);
+        }
+    }
 
     move_export_dir(staging.path(), destination, project_name)
 }
@@ -250,6 +277,9 @@ pub(crate) fn yaml(theme: &Theme) -> String {
 
     let mut has_text = false;
     for (index, item) in theme.items.iter().enumerate() {
+        if !item.visible {
+            continue;
+        }
         let (text, rect, color, max_font, font) = match &item.content {
             Content::Label(text) => (
                 text.as_str(),
@@ -260,12 +290,23 @@ pub(crate) fn yaml(theme: &Theme) -> String {
             ),
             Content::Metric(..) if !item.has_metric_label() || !item.show_metric_label => continue,
             Content::Metric(metric, _) => (
-                metric.label(),
+                item.metric_label_text().unwrap_or(metric.label()),
                 item.metric_label_rect(),
-                METRIC_LABEL,
+                item.metric_label_color().unwrap_or(METRIC_LABEL),
                 14,
                 item.font().unwrap_or(MONITOR_FONT),
             ),
+            Content::CustomMetric(_) if !item.has_metric_label() || !item.show_metric_label => {
+                continue;
+            }
+            Content::CustomMetric(sensor) => (
+                item.metric_label_text().unwrap_or(sensor.name.as_str()),
+                item.metric_label_rect(),
+                item.metric_label_color().unwrap_or(METRIC_LABEL),
+                14,
+                item.font().unwrap_or(MONITOR_FONT),
+            ),
+            Content::Shape(..) | Content::Image { .. } => continue,
         };
         if !has_text {
             yaml.push_str("static_text:\n");
@@ -284,15 +325,14 @@ pub(crate) fn yaml(theme: &Theme) -> String {
             item.vertical_alignment(),
         );
     }
-    if theme
-        .items
-        .iter()
-        .any(|item| matches!(item.content, Content::Metric(..)))
-    {
+    if theme.items.iter().any(|item| {
+        item.visible && matches!(item.content, Content::Metric(..) | Content::CustomMetric(_))
+    }) {
         yaml.push_str("STATS:\n");
         for group in Metric::GROUPS {
             write_group(&mut yaml, theme, group);
         }
+        write_custom_group(&mut yaml, theme);
     }
     yaml
 }
@@ -329,9 +369,111 @@ impl Channel<'_> {
     }
 }
 
+fn write_custom_group(yaml: &mut String, theme: &Theme) {
+    let mut by_name: BTreeMap<&str, Vec<(&Item, &crate::theme::CustomSensor)>> = BTreeMap::new();
+    for item in &theme.items {
+        if item.visible
+            && let Content::CustomMetric(sensor) = &item.content
+        {
+            by_name.entry(sensor.name.as_str()).or_default().push((item, sensor));
+        }
+    }
+    if by_name.is_empty() {
+        return;
+    }
+    yaml.push_str("  CUSTOM:\n");
+    for (name, entries) in by_name {
+        let interval = entries.iter().find_map(|(i, _)| i.interval()).unwrap_or(1);
+        writeln!(yaml, "    {name}:\n      INTERVAL: {interval}").expect("writing to String");
+        for (item, sensor) in entries {
+            let key = match sensor.presentation {
+                Presentation::Value => "TEXT",
+                Presentation::Bar => "GRAPH",
+                Presentation::Radial => "RADIAL",
+                Presentation::History => "LINE_GRAPH",
+            };
+            let rect = item.metric_value_rect(sensor.presentation);
+            writeln!(yaml, "      {key}:\n        SHOW: true").expect("writing to String");
+            geometry(yaml, "        ", rect);
+            match sensor.presentation {
+                Presentation::Value => {
+                    writeln!(yaml, "        SHOW_UNIT: {}", item.show_unit())
+                        .expect("writing to String");
+                    text_options(
+                        yaml,
+                        "        ",
+                        item.font().unwrap_or(MONITOR_FONT),
+                        item_font_size(item, &sensor.sample, rect, 30),
+                        item.color,
+                        item.alignment(),
+                        item.vertical_alignment(),
+                    );
+                }
+                Presentation::Bar => {
+                    let range = item.options.range.unwrap_or((0.0, 100.0));
+                    meter_options(yaml, range, item.color);
+                    writeln!(yaml, "        BAR_OUTLINE: {}", item.bar_outline())
+                        .expect("writing to String");
+                    writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}")
+                        .expect("writing to String");
+                }
+                Presentation::History => {
+                    let (min, max) = item.options.range.unwrap_or((0.0, 100.0));
+                    let options = item.history_style();
+                    let [r, g, b] = item.color;
+                    let [ar, ag, ab] = options.axis_color.unwrap_or(item.color);
+                    writeln!(
+                        yaml,
+                        "        MIN_VALUE: {min}\n        MAX_VALUE: {max}\n        HISTORY_SIZE: {}\n        AUTOSCALE: {}\n        LINE_COLOR: \"{r}, {g}, {b}\"\n        LINE_WIDTH: {}\n        AXIS: {}\n        AXIS_COLOR: \"{ar}, {ag}, {ab}\"\n        AXIS_FONT_SIZE: {}\n        BACKGROUND_IMAGE: {BACKGROUND}",
+                        options.length,
+                        options.autoscale,
+                        options.line_width,
+                        options.axis_color.is_some(),
+                        options.axis_font_size,
+                    )
+                    .expect("writing to String");
+                }
+                Presentation::Radial => {
+                    let center = rect.center();
+                    let radius = rect.size.width / 2;
+                    let radial = item.radial_style();
+                    let width = radial
+                        .width
+                        .map_or_else(|| radial_width(rect), |w| w.clamp(1, radius.max(1)));
+                    let range = item.options.range.unwrap_or((0.0, 100.0));
+                    let [fr, fg, fb] = radial.font_color.unwrap_or(item.color);
+                    let font = item_font_size(item, &sensor.sample, radial_text_rect(rect), 23);
+                    writeln!(
+                        yaml,
+                        "        X: {}\n        Y: {}\n        RADIUS: {radius}\n        WIDTH: {width}",
+                        center.x, center.y
+                    )
+                    .expect("writing to String");
+                    meter_options(yaml, range, item.color);
+                    writeln!(
+                        yaml,
+                        "        ANGLE_START: {}\n        ANGLE_END: {}\n        ANGLE_SEP: {}\n        CLOCKWISE: {}\n        SHOW_TEXT: {}\n        SHOW_UNIT: {}\n        FONT: {}\n        FONT_SIZE: {font}\n        FONT_COLOR: \"{fr}, {fg}, {fb}\"\n        BACKGROUND_IMAGE: {BACKGROUND}",
+                        radial.angle_start,
+                        radial.angle_end,
+                        radial.angle_sep,
+                        radial.clockwise,
+                        radial.show_text,
+                        item.show_unit(),
+                        item.font().unwrap_or(MONITOR_FONT),
+                    )
+                    .expect("writing to String");
+                }
+            }
+        }
+    }
+}
+
 fn write_group(yaml: &mut String, theme: &Theme, group: &str) {
     let mut root = Channel::default();
     for item in &theme.items {
+        if !item.visible {
+            continue;
+        }
         let Content::Metric(metric, presentation) = item.content else {
             continue;
         };
@@ -390,7 +532,8 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
         Presentation::Bar => {
             geometry(yaml, "        ", rect);
             meter_options(yaml, item.range(metric), item.color);
-            yaml.push_str("        BAR_OUTLINE: false\n");
+            writeln!(yaml, "        BAR_OUTLINE: {}", item.bar_outline())
+                .expect("writing to String");
             writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
         }
         Presentation::History => {
@@ -923,5 +1066,54 @@ mod tests {
         let cpu_block = out.split_once("  CPU:").unwrap().1;
         assert!(cpu_block.contains("ALIGN: right\n"));
         assert!(cpu_block.contains("ANCHOR: rb\n"));
+    }
+
+    #[test]
+    fn export_bakes_shapes_into_background_omits_from_yaml_and_restores_project() {
+        use crate::theme::{Point, Shape, ShapeStyle};
+
+        let destination = tempfile::tempdir().unwrap();
+        let mut theme = Theme::default();
+        theme.place_shape(
+            Shape::Square,
+            Point { x: 120, y: 120 },
+            [255, 0, 0],
+            ShapeStyle {
+                filled: true,
+                line_width: 3,
+                ..ShapeStyle::default()
+            },
+        );
+        theme.place_metric(Metric::Cpu, Point { x: 120, y: 120 });
+
+        assert!(issues(&theme).next().is_none());
+        let out_dir = export(&theme, destination.path(), Some("ShapesTheme")).unwrap();
+        let yaml_text = fs::read_to_string(out_dir.join("theme.yaml")).unwrap();
+        assert!(!yaml_text.contains("forme"));
+        assert!(!yaml_text.contains("Square"));
+        assert!(!yaml_text.contains("Carré"));
+
+        let mut png_file = fs::File::open(out_dir.join(BACKGROUND)).unwrap();
+        let mut surface = cairo::ImageSurface::create_from_png(&mut png_file).unwrap();
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let offset = 90usize * stride + 90usize * 4;
+        let pixel = u32::from_ne_bytes(data[offset..offset + 4].try_into().unwrap()) & 0x00ff_ffff;
+        assert_eq!(pixel, 0x00ff_0000);
+
+        let restored = restore_editable_project(&yaml_text, &out_dir).unwrap();
+        assert!(out_dir.join("preview.png").is_file());
+        assert_eq!(restored.theme.items.len(), 2);
+        assert_eq!(
+            restored.theme.items[0].content,
+            Content::Shape(
+                Shape::Square,
+                ShapeStyle {
+                    filled: true,
+                    line_width: 3,
+                    ..ShapeStyle::default()
+                }
+            )
+        );
     }
 }

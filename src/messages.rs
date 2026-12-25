@@ -8,10 +8,10 @@ catalog! {
         "Die Einstellungen konnten nicht gespeichert werden. {error}",
         "No se pudieron guardar los ajustes. {error}";
     SettingsHelp =>
-        "Language changes take effect next time you start the editor. The screen defaults apply to new projects.",
-        "La langue change au prochain lancement. La taille et l’orientation par défaut s’appliquent aux nouveaux projets.",
-        "Sprachänderungen werden beim nächsten Start wirksam. Die Bildschirmvorgaben gelten für neue Projekte.",
-        "El cambio de idioma se aplica al volver a iniciar el editor. Los valores de pantalla se aplican a los proyectos nuevos.";
+        "Language changes take effect next time you start the editor. Screen defaults apply to new projects; font, size, and color defaults apply to newly added items.",
+        "La langue change au prochain lancement. La taille et l’orientation d’écran s’appliquent aux nouveaux projets ; la police, la taille et la couleur par défaut s’appliquent aux nouveaux éléments.",
+        "Sprachänderungen werden beim nächsten Start wirksam. Bildschirmvorgaben gelten für neue Projekte; Schriftart, Größe und Farbe gelten für neu hinzugefügte Elemente.",
+        "El cambio de idioma se aplica al volver a iniciar el editor. Los valores de pantalla se aplican a proyectos nuevos; la fuente, el tamaño y el color se aplican a los nuevos elementos.";
     Language => "Language", "Langue", "Sprache", "Idioma";
     SystemLanguage => "System default", "Langue du système", "Systemsprache", "Idioma del sistema";
     DefaultScreen =>
@@ -24,6 +24,21 @@ catalog! {
         "Orientation par défaut",
         "Standardausrichtung",
         "Orientación predeterminada";
+    DefaultFont =>
+        "Default font",
+        "Police par défaut",
+        "Standardschriftart",
+        "Fuente predeterminada";
+    FontPreviewLabel =>
+        "Example",
+        "Exemple",
+        "Beispiel",
+        "Ejemplo";
+    FontPreviewSample =>
+        "CPU 68% · AaBb 123",
+        "CPU 68 % · AaBb 123",
+        "CPU 68 % · AaBb 123",
+        "CPU 68 % · AaBb 123";
     Clay => "Clay", "Argile", "Ton", "Arcilla";
     Sage => "Sage", "Sauge", "Salbei", "Salvia";
     Slate => "Slate", "Ardoise", "Schiefer", "Pizarra";
@@ -32,15 +47,15 @@ catalog! {
     DateFitting => "Sep 28, 2023", "28 sept. 2023", "28.09.2023", "28 sept. 2023";
     UptimeSample => "49 days, 16:47:16", "49 j, 16:47:16", "49 Tage, 16:47:16", "49 días, 16:47:16";
     UptimeFitting => "999 days, 23:59:59", "999 j, 23:59:59", "999 Tage, 23:59:59", "999 días, 23:59:59";
-    Saving => "Saving…", "Enregistrement…", "Wird gespeichert …", "Guardando…";
     CopySaved => "Copy saved", "Copie enregistrée", "Kopie gespeichert", "Copia guardada";
     Saved => "Saved", "Enregistré", "Gespeichert", "Guardado";
-    SaveFailed => "Save failed", "Enregistrement impossible", "Speichern fehlgeschlagen", "No se pudo guardar";
-    CurrentProjectUnsaved =>
-        "The current project could not be saved.",
-        "Le projet actuel n’a pas pu être sauvegardé.",
-        "Das aktuelle Projekt konnte nicht gespeichert werden.",
-        "No se pudo guardar el proyecto actual.";
+    SaveProject => "Save", "Enregistrer", "Speichern", "Guardar";
+    SaveProjectHelp =>
+        "Save the current project (Ctrl+S)",
+        "Enregistrer le projet actuel (Ctrl+S)",
+        "Das aktuelle Projekt speichern (Strg+S)",
+        "Guardar el proyecto actual (Ctrl+S)";
+    ModifiedSuffix => "(Modified)", "(Modifié)", "(Geändert)", "(Modificado)";
     NewProject => "New project", "Nouveau projet", "Neues Projekt", "Nuevo proyecto";
     RenameProject => "Rename", "Renommer", "Umbenennen", "Renombrar";
     RenameProjectTitle => "Rename project", "Renommer le projet", "Projekt umbenennen", "Renombrar proyecto";
@@ -188,17 +203,26 @@ catalog! {
         "Das ganze Design anzeigen · Zoomen mit Strg + Mausrad",
         "Ver todo el tema · Ctrl + rueda del ratón para hacer zoom";
     ProjectsFolder => "Projects folder", "Dossier des projets", "Projektordner", "Carpeta de proyectos";
-    ProjectUnsaved =>
-        "The project could not be saved.",
-        "Le projet n’a pas pu être sauvegardé.",
-        "Das Projekt konnte nicht gespeichert werden.",
-        "No se pudo guardar el proyecto.";
-    UnsavedQuestion =>
-        "Return to the project or close and lose the latest changes?",
-        "Revenir au projet ou fermer et perdre les dernières modifications ?",
-        "Zum Projekt zurückkehren oder schließen und die letzten Änderungen verwerfen?",
-        "¿Volver al proyecto o cerrar y perder los últimos cambios?";
-    ReturnToProject => "Return to project", "Revenir au projet", "Zum Projekt zurückkehren", "Volver al proyecto";
+    UnsavedChangesTitle =>
+        "Unsaved changes",
+        "Modifications non sauvegardées",
+        "Ungespeicherte Änderungen",
+        "Cambios sin guardar";
+    UnsavedCloseQuestion =>
+        "Your changes have not been saved. Save before closing?",
+        "Des modifications n’ont pas été sauvegardées. Voulez-vous enregistrer avant de fermer ?",
+        "Änderungen wurden nicht gespeichert. Vor dem Schließen speichern?",
+        "Hay cambios sin guardar. ¿Guardar antes de cerrar?";
+    UnsavedSwitchQuestion =>
+        "Your changes have not been saved. Save before continuing?",
+        "Des modifications n’ont pas été sauvegardées. Voulez-vous enregistrer avant de continuer ?",
+        "Änderungen wurden nicht gespeichert. Vor dem Fortfahren speichern?",
+        "Hay cambios sin guardar. ¿Guardar antes de continuar?";
+    ContinueWithoutSaving =>
+        "Continue without saving",
+        "Continuer sans sauvegarder",
+        "Ohne Speichern fortfahren",
+        "Continuar sin guardar";
     CloseWithoutSaving =>
         "Close without saving",
         "Fermer sans sauvegarder",
@@ -250,6 +274,24 @@ catalog! {
     RibbonMetrics => "Metrics", "Métriques", "Messwerte", "Métricas";
     RibbonContent => "Content", "Contenu", "Inhalt", "Contenido";
     RibbonText => "Text", "Texte", "Text", "Texto";
+    RibbonDraw => "Draw", "Dessin", "Zeichnen", "Dibujo";
+    RibbonShapes => "Shapes", "Formes", "Formen", "Formas";
+    ShapeSquare => "Square", "Carré", "Quadrat", "Cuadrado";
+    ShapeCircle => "Circle", "Rond", "Kreis", "Círculo";
+    ShapeLine => "Line", "Ligne", "Linie", "Línea";
+    ShapeFilled => "Filled", "Rempli", "Gefüllt", "Relleno";
+    ShapeLineWidth => "Thickness (px)", "Épaisseur (px)", "Stärke (px)", "Grosor (px)";
+    DrawColor => "Drawing color", "Couleur de dessin", "Zeichenfarbe", "Color de dibujo";
+    ChooseDrawColor => "Choose a custom drawing color", "Choisir une couleur personnalisée", "Benutzerdefinierte Zeichenfarbe wählen", "Elegir un color personalizado";
+    InvalidLineWidth => "Enter a thickness between 1 and 64 px.", "Saisissez une épaisseur entre 1 et 64 px.", "Geben Sie eine Stärke zwischen 1 und 64 px ein.", "Introduce un grosor entre 1 y 64 px.";
+    UnknownShape => "Unknown shape in project.", "Forme inconnue dans le projet.", "Unbekannte Form im Projekt.", "Forma desconocida en el proyecto.";
+    Ice => "Ice", "Glace", "Eis", "Hielo";
+    Cyan => "Cyan", "Cyan", "Cyan", "Cian";
+    Green => "Green", "Vert", "Grün", "Verde";
+    Yellow => "Yellow", "Jaune", "Gelb", "Amarillo";
+    Orange => "Orange", "Orange", "Orange", "Naranja";
+    Red => "Red", "Rouge", "Rot", "Rojo";
+    DarkSlate => "Dark", "Sombre", "Dunkel", "Oscuro";
     RibbonProcessor => "Processor", "Processeur", "Prozessor", "Procesador";
     RibbonGraphics => "Graphics card", "Carte graphique", "Grafikkarte", "Tarjeta gráfica";
     RibbonMemory => "Memory", "Mémoire vive", "Arbeitsspeicher", "Memoria";
@@ -296,12 +338,6 @@ catalog! {
     BlockColor => "Color", "Couleur", "Farbe", "Color";
     BlockFont => "Font", "Police", "Schriftart", "Fuente";
     BlockFontSize => "Size (px)", "Taille (px)", "Größe (px)", "Tamaño (px)";
-    FontSizeAuto => "Auto", "Auto", "Auto", "Auto";
-    FontSizeAutoHelp =>
-        "Fit text size automatically to the block",
-        "Adapter automatiquement la taille du texte au bloc",
-        "Textgröße automatisch an den Block anpassen",
-        "Ajustar automáticamente el tamaño del texto al bloque";
     InvalidFont =>
         "The selected font is invalid.",
         "La police sélectionnée est invalide.",
@@ -682,11 +718,6 @@ catalog! {
         "Aucun élément de ce thème n’a pu être importé. Vérifiez le profil et les ressources du dossier.",
         "Aus diesem Design konnten keine Elemente importiert werden. Prüfen Sie das Bildschirmprofil und die Dateien im Ordner.",
         "No se pudo importar ningún elemento de este tema. Comprueba el perfil de pantalla y los archivos de la carpeta.";
-    ComposeImagesFailed =>
-        "Could not combine the theme images.",
-        "Impossible de composer les images du thème.",
-        "Die Bilder des Designs konnten nicht zusammengefügt werden.",
-        "No se pudieron combinar las imágenes del tema.";
     EmptyExport =>
         "Add an image or item to the canvas.",
         "Ajoutez une image ou un élément au canevas.",
@@ -711,11 +742,6 @@ catalog! {
         "Ouverture impossible. {error}",
         "Öffnen fehlgeschlagen. {error}",
         "No se pudo abrir. {error}";
-    ProjectOpenedName =>
-        "Project opened · {name}",
-        "Projet ouvert · {name}",
-        "Projekt geöffnet · {name}",
-        "Proyecto abierto · {name}";
     ExportError =>
         "Could not export. {error}",
         "Export impossible. {error}",
@@ -861,9 +887,15 @@ catalog! {
     MetricCpuFan => "CPU fan", "Vent. CPU", "CPU-Lüfter", "Vent. CPU";
     MetricGpuFan => "GPU fan", "Vent. GPU", "GPU-Lüfter", "Vent. GPU";
     MetricGpuMemoryUsed => "VRAM used", "VRAM utilisée", "VRAM belegt", "VRAM usada";
+    MetricGpuMemoryPercent => "VRAM %", "VRAM %", "VRAM %", "VRAM %";
+    MetricGpuFps => "GPU FPS", "FPS GPU", "GPU-FPS", "FPS GPU";
     MetricRamUsed => "RAM used", "RAM utilisée", "RAM belegt", "RAM usada";
     MetricRamFree => "RAM free", "RAM libre", "RAM frei", "RAM libre";
     MetricRamTotal => "Total RAM", "RAM totale", "RAM gesamt", "RAM total";
+    MetricSwapPercent => "Swap %", "Swap %", "Swap %", "Swap %";
+    MetricSwapUsed => "Swap used", "Swap utilisé", "Swap belegt", "Swap usado";
+    MetricSwapFree => "Swap free", "Swap libre", "Swap frei", "Swap libre";
+    MetricSwapTotal => "Total swap", "Swap total", "Swap gesamt", "Swap total";
     MetricDiskPercent => "Disk %", "Disque %", "Laufwerk %", "Disco %";
     MetricDiskUsed => "Disk used", "Disque utilisé", "Laufwerk belegt", "Disco ocupado";
     MetricDiskFree => "Disk free", "Disque libre", "Laufwerk frei", "Disco libre";
@@ -872,6 +904,7 @@ catalog! {
     MetricEthernetUpload => "Ethernet ↑", "Ethernet ↑", "Ethernet ↑", "Ethernet ↑";
     MetricWifiDownload => "Wi-Fi ↓", "Wi-Fi ↓", "WLAN ↓", "Wi-Fi ↓";
     MetricWifiUpload => "Wi-Fi ↑", "Wi-Fi ↑", "WLAN ↑", "Wi-Fi ↑";
+    MetricPing => "Ping", "Ping", "Ping", "Ping";
     MetricDate => "Date", "Date", "Datum", "Fecha";
     MetricTime => "Time", "Heure", "Uhrzeit", "Hora";
     MetricUptime => "Uptime", "Uptime", "Laufzeit", "Tiempo activo";
@@ -913,4 +946,172 @@ catalog! {
     ViewRelease => "View release", "Voir la version", "Release ansehen", "Ver versión";
     Dismiss => "Dismiss", "Masquer", "Ausblenden", "Ocultar";
     Close => "Close", "Fermer", "Schließen", "Cerrar";
+    Redo => "Redo", "Rétablir", "Wiederholen", "Rehacer";
+    RedoHelp =>
+        "Redo the last undone change (Ctrl+Shift+Z / Ctrl+Y).",
+        "Rétablir la dernière modification annulée (Ctrl+Maj+Z / Ctrl+Y).",
+        "Letzte rückgängig gemachte Änderung wiederholen (Strg+Umschalt+Z / Strg+Y).",
+        "Rehacer el último cambio deshecho (Ctrl+Mayús+Z / Ctrl+Y).";
+    Copy => "Copy", "Copier", "Kopieren", "Copiar";
+    Paste => "Paste", "Coller", "Einfügen", "Pegar";
+    CopyStyle => "Copy style", "Copier le style", "Stil kopieren", "Copiar estilo";
+    PasteStyle => "Paste style", "Coller le style", "Stil einfügen", "Pegar estilo";
+    CopiedSelection =>
+        "Selection copied.",
+        "Sélection copiée.",
+        "Auswahl kopiert.",
+        "Selección copiada.";
+    CopiedStyle =>
+        "Style copied.",
+        "Style copié.",
+        "Stil kopiert.",
+        "Estilo copiado.";
+    PastedSelection =>
+        "Selection pasted.",
+        "Sélection collée.",
+        "Auswahl eingefügt.",
+        "Selección pegada.";
+    PastedStyle =>
+        "Style applied.",
+        "Style appliqué.",
+        "Stil angewendet.",
+        "Estilo aplicado.";
+    NoStyleCopied =>
+        "Copy a block style first.",
+        "Copiez d’abord le style d’un bloc.",
+        "Kopieren Sie zuerst einen Blockstil.",
+        "Copia primero el estilo de un bloque.";
+    HideLayer => "Hide layer", "Masquer le calque", "Ebene ausblenden", "Ocultar capa";
+    ShowLayer => "Show layer", "Afficher le calque", "Ebene einblenden", "Mostrar capa";
+    LockLayer => "Lock layer", "Verrouiller le calque", "Ebene sperren", "Bloquear capa";
+    UnlockLayer => "Unlock layer", "Déverrouiller le calque", "Ebene entsperren", "Desbloquear capa";
+    RibbonGrid => "Grid", "Grille", "Raster", "Cuadrícula";
+    ShowGrid => "Show grid", "Afficher la grille", "Raster anzeigen", "Mostrar cuadrícula";
+    SnapToGrid => "Snap", "Aimanter", "Einrasten", "Ajustar";
+    GridStep => "Grid step", "Pas de grille", "Rasterabstand", "Paso de cuadrícula";
+    MultipleBlocksSelected =>
+        "{count} blocks selected",
+        "{count} blocs sélectionnés",
+        "{count} Blöcke ausgewählt",
+        "{count} bloques seleccionados";
+    BackgroundPalette =>
+        "Background palette",
+        "Palette du fond",
+        "Hintergrundpalette",
+        "Paleta del fondo";
+    EyedropperHelp =>
+        "Pick a color from the canvas (Esc to cancel).",
+        "Prélever une couleur sur le canevas (Échap pour annuler).",
+        "Farbe auf der Arbeitsfläche aufnehmen (Esc zum Abbrechen).",
+        "Tomar un color del lienzo (Esc para cancelar).";
+    AdvancedOptions => "Advanced options", "Options avancées", "Erweiterte Optionen", "Opciones avanzadas";
+    ShowUnit => "Show unit", "Afficher l’unité", "Einheit anzeigen", "Mostrar unidad";
+    IntervalSeconds => "Interval (s)", "Intervalle (s)", "Intervall (s)", "Intervalo (s)";
+    RangeMin => "Min value", "Valeur min", "Min.-Wert", "Valor mín.";
+    RangeMax => "Max value", "Valeur max", "Max.-Wert", "Valor máx.";
+    MetricLabelText => "Metric label text", "Libellé de la mesure", "Messwert-Beschriftung", "Texto de la etiqueta";
+    MetricLabelColor => "Label color", "Couleur du libellé", "Beschriftungsfarbe", "Color de la etiqueta";
+    BlockBackgroundColor => "Block background", "Fond du bloc", "Blockhintergrund", "Fondo del bloque";
+    BarOutline => "Bar outline", "Contour de la barre", "Balkenrahmen", "Contorno de barra";
+    TrackColor => "Track color", "Couleur de piste", "Spurfarbe", "Color de pista";
+    ClockFormat => "Format", "Format", "Format", "Formato";
+    RadialStartAngle => "Start angle", "Angle début", "Startwinkel", "Ángulo inicial";
+    RadialEndAngle => "End angle", "Angle fin", "Endwinkel", "Ángulo final";
+    RadialClockwise => "Clockwise", "Sens horaire", "Im Uhrzeigersinn", "Sentido horario";
+    RadialThickness => "Arc thickness", "Épaisseur d’arc", "Bogenstärke", "Grosor de arco";
+    RadialShowText => "Show center value", "Afficher la valeur", "Wert anzeigen", "Mostrar valor";
+    RadialTrackVisible => "Show track", "Afficher la piste", "Spur anzeigen", "Mostrar pista";
+    HistoryLength => "History points", "Points d’historique", "Verlaufspunkte", "Puntos del historial";
+    HistoryAutoscale => "Autoscale", "Échelle auto", "Autoskalierung", "Escala automática";
+    HistoryLineWidth => "Line width", "Épaisseur du tracé", "Linienstärke", "Grosor de línea";
+    HistoryShowAxes => "Show axes", "Afficher les axes", "Achsen anzeigen", "Mostrar ejes";
+    HistoryAxisColor => "Axis color", "Couleur des axes", "Achsenfarbe", "Color de ejes";
+    ShapeOpacity => "Opacity (%)", "Opacité (%)", "Deckkraft (%)", "Opacidad (%)";
+    ShapeCornerRadius => "Radius (px)", "Arrondi (px)", "Radius (px)", "Radio (px)";
+    BackdropStyle => "Backdrop", "Style du fond", "Hintergrundstil", "Estilo de fondo";
+    BackdropSolid => "Solid", "Uni", "Einfarbig", "Sólido";
+    BackdropLinear => "Linear gradient", "Dégradé linéaire", "Linearer Verlauf", "Degradado lineal";
+    BackdropRadial => "Radial gradient", "Dégradé radial", "Radialer Verlauf", "Degradado radial";
+    BackdropAngle => "Angle (°)", "Angle (°)", "Winkel (°)", "Ángulo (°)";
+    BackgroundDim => "Dim (%)", "Assombrir (%)", "Abdunkeln (%)", "Oscurecer (%)";
+    BackgroundBlur => "Blur (px)", "Flou (px)", "Weichzeichnen (px)", "Desenfoque (px)";
+    ImageLayer => "Image", "Image", "Bild", "Imagen";
+    InsertImage => "Add image", "Ajouter image", "Bild einfügen", "Añadir imagen";
+    ImageLayerFilter => "PNG, JPEG and SVG images", "Images PNG, JPEG et SVG", "PNG-, JPEG- und SVG-Bilder", "Imágenes PNG, JPEG y SVG";
+    PreviewLive => "Live (Linux)", "Temps réel (Linux)", "Live (Linux)", "En vivo (Linux)";
+    CustomSensor => "Custom sensor", "Capteur personnalisé", "Eigener Sensor", "Sensor personalizado";
+    CustomSensorName => "Sensor name (CUSTOM)", "Nom du capteur (CUSTOM)", "Sensorname (CUSTOM)", "Nombre del sensor (CUSTOM)";
+    CustomSensorSample => "Sample value", "Exemple d’aperçu", "Beispielwert", "Valor de ejemplo";
+    TuringPythonPath => "Turing Smart Screen Python folder", "Dossier Turing Smart Screen Python", "Turing Smart Screen Python-Ordner", "Carpeta de Turing Smart Screen Python";
+    ChooseFolder => "Choose…", "Choisir…", "Wählen …", "Elegir…";
+    Clear => "Clear", "Effacer", "Löschen", "Limpiar";
+    InstallAndTest => "Install & Test", "Installer & Tester", "Installieren & Testen", "Instalar y probar";
+    InstallAndTestHelp =>
+        "Export into res/themes, update config.yaml, and restart the Turing Smart Screen service (or launch theme-editor.py) with administrator privileges (pkexec).",
+        "Exporter dans res/themes, mettre à jour config.yaml et redémarrer le service Turing Smart Screen (ou lancer theme-editor.py) avec élévation de privilèges (pkexec).",
+        "Mit Administratorrechten (pkexec) in res/themes exportieren, config.yaml aktualisieren und den Turing Smart Screen-Dienst neu starten (oder theme-editor.py starten).",
+        "Exportar a res/themes, actualizar config.yaml y reiniciar el servicio Turing Smart Screen (o abrir theme-editor.py) con privilegios de administrador (pkexec).";
+    PythonElevating =>
+        "Administrator authentication required to install and test…",
+        "Authentification administrateur requise pour installer et tester…",
+        "Administrator-Authentifizierung erforderlich zum Installieren und Testen …",
+        "Se requiere autenticación de administrador para instalar y probar…";
+    PythonElevationUnavailable =>
+        "pkexec (Polkit) was not found for privilege elevation.",
+        "pkexec (Polkit) est introuvable pour l’élévation de privilèges.",
+        "pkexec (Polkit) wurde für die Rechteerweiterung nicht gefunden.",
+        "No se encontró pkexec (Polkit) para elevar privilegios.";
+    PythonElevationCancelled =>
+        "Privilege elevation cancelled.",
+        "Élévation de privilèges annulée.",
+        "Rechteerweiterung abgebrochen.",
+        "Elevación de privilegios cancelada.";
+    PythonElevationFailed =>
+        "Administrator authentication failed.",
+        "Authentification administrateur refusée.",
+        "Administrator-Authentifizierung fehlgeschlagen.",
+        "Autenticación de administrador denegada.";
+    PythonMissingPath =>
+        "Configure the Turing Smart Screen Python folder in Settings first.",
+        "Configurez d’abord le dossier Turing Smart Screen Python dans Paramètres.",
+        "Konfigurieren Sie zuerst den Turing Smart Screen Python-Ordner in den Einstellungen.",
+        "Configura primero la carpeta de Turing Smart Screen Python en Ajustes.";
+    PythonLaunchError =>
+        "Could not install or restart Turing Smart Screen: {error}",
+        "Impossible d’installer ou relancer Turing Smart Screen : {error}",
+        "Turing Smart Screen konnte nicht installiert oder neu gestartet werden: {error}",
+        "No se pudo instalar o reiniciar Turing Smart Screen: {error}";
+    PythonLaunched =>
+        "Exported and launched theme-editor.py for {name}.",
+        "Exporté et theme-editor.py lancé pour {name}.",
+        "Exportiert und theme-editor.py für {name} gestartet.",
+        "Exportado y theme-editor.py iniciado para {name}.";
+    PythonServiceRestarted =>
+        "Installed “{name}” in config.yaml and restarted {service}.",
+        "Thème « {name} » activé dans config.yaml et service {service} redémarré.",
+        "„{name}“ in config.yaml aktiviert und Dienst {service} neu gestartet.",
+        "Tema «{name}» activado en config.yaml y servicio {service} reiniciado.";
+    PythonConfigUpdated =>
+        "Installed “{name}” and updated config.yaml.",
+        "Thème « {name} » installé et config.yaml mis à jour.",
+        "„{name}“ installiert und config.yaml aktualisiert.",
+        "Tema «{name}» instalado y config.yaml actualizado.";
+    SaveAs => "Save as…", "Enregistrer sous…", "Speichern unter …", "Guardar como…";
+    SaveAsTitle => "Save project as", "Enregistrer le projet sous", "Projekt speichern unter", "Guardar proyecto como";
+    ProjectSavedAs => "Project saved as “{name}”.", "Projet enregistré sous « {name} ».", "Projekt gespeichert als „{name}“.", "Proyecto guardado como «{name}».";
+    RecentProjects => "Recent", "Récents", "Zuletzt", "Recientes";
+    NoRecentProjects => "No recent projects.", "Aucun projet récent.", "Keine zuletzt verwendeten Projekte.", "No hay proyectos recientes.";
+    Templates => "Templates…", "Modèles…", "Vorlagen …", "Plantillas…";
+    TemplatesTitle => "New from template", "Nouveau à partir d’un modèle", "Neu aus Vorlage", "Nuevo desde plantilla";
+    UseTemplate => "Use template", "Utiliser ce modèle", "Vorlage verwenden", "Usar plantilla";
+    TemplateCompactTitle => "Compact Modern (3.5″ portrait)", "Compact Moderne (3,5″ portrait)", "Kompakt Modern (3,5″ Hochformat)", "Compacto Moderno (3,5″ vertical)";
+    TemplateCompactDesc => "Gradient backdrop with rounded cards and clock.", "Fond dégradé, cartes arrondies et horloge.", "Verlaufshintergrund mit abgerundeten Karten und Uhr.", "Fondo degradado con tarjetas redondeadas y reloj.";
+    TemplateDeskTitle => "Dark Desk (3.5″ landscape)", "Bureau Sombre (3,5″ paysage)", "Dunkler Schreibtisch (3,5″ Querformat)", "Escritorio Oscuro (3,5″ horizontal)";
+    TemplateDeskDesc => "Dual 270° gauges for CPU and GPU with RAM/Disk bars.", "Jauges 270° CPU/GPU avec barres RAM/Disque.", "Zwei 270°-Anzeigen für CPU/GPU mit RAM/Laufwerk-Balken.", "Indicadores de 270° para CPU/GPU con barras RAM/Disco.";
+    TemplateDashboardTitle => "Full Dashboard (5″ landscape)", "Tableau de bord (5″ paysage)", "Vollständiges Dashboard (5″ Querformat)", "Panel completo (5″ horizontal)";
+    TemplateDashboardDesc => "History graphs, temperatures, VRAM, network and clock.", "Courbes historiques, températures, VRAM, réseau et horloge.", "Verlaufsdiagramme, Temperaturen, VRAM, Netzwerk und Uhr.", "Gráficos históricos, temperaturas, VRAM, red y reloj.";
+    TemplateRoundTitle => "Circular Dial (2.1″ / 2.8″ round)", "Cadran Circulaire (2,1″ / 2,8″ rond)", "Rundes Zifferblatt (2,1″ / 2,8″ rund)", "Dial circular (2,1″ / 2,8″ redondo)";
+    TemplateRoundDesc => "Centered ring gauge tailored to round displays.", "Jauge centrale adaptée aux écrans ronds.", "Zentrierte Ringanzeige für runde Bildschirme.", "Indicador circular adaptado a pantallas redondas.";
+    TemplateWideTitle => "Panoramic Bar (9.2″ landscape)", "Bandeau Panoramique (9,2″ paysage)", "Panoramaleiste (9,2″ Querformat)", "Barra panorámica (9,2″ horizontal)";
+    TemplateWideDesc => "Wide strip layout fitted inside 1920 × 462 px.", "Bandeau large inscrit dans 1920 × 462 px.", "Breite Leiste innerhalb von 1920 × 462 px.", "Diseño panorámico ajustado a 1920 × 462 px.";
 }

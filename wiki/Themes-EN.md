@@ -7,7 +7,7 @@
 Projects are saved manually to an editable `.turing-project` file when you click **Save** (in **File**, **Home**, or the ribbon quick-access bar) or press **Ctrl + S**. Use **Save as…** (**Ctrl + Shift + S**) in **File** to save a copy under a new name or location. The file stores the display profile, backdrop style and effects, shapes, image layers, custom sensors, layers, custom layer and group names, hidden/locked states, styles, fonts, explicit font sizes, 9-position text anchors, advanced options, groups, and embedded background.
 
 - **Projects folder**: open the default storage directory (`~/.local/share/turing-screen-design/projects`, or `$XDG_DATA_HOME/turing-screen-design/projects`).
-- **Templates…**: open **File → Templates…** to start a new layout from one of 5 ready-made templates (3.5″ portrait, 3.5″ landscape, 5″ landscape, 2.1″/2.8″ round, and 9.2″ landscape).
+- **Templates…**: open **File → Templates…** to start a new layout from one of 6 ready-made templates (3.5″ portrait, two 3.5″ landscape layouts, 5″ landscape, 2.1″/2.8″ round, and 9.2″ landscape).
 - **Recent**: open **File → Recent** to reopen up to 8 recently used projects.
 - **Rename**: use **Rename** in **File** or **Home** to rename the current project file (1–100 characters; no path separators, control characters, or leading dot; existing projects are never overwritten).
 - **Undo / Redo**: **Ctrl + Z** and **Ctrl + Shift + Z** (or **Ctrl + Y**) undo and redo up to 50 steps from the current editing session.
@@ -19,7 +19,7 @@ The header and window title display the project name and a **(Modified)** indica
 Use **Open** to select a theme’s `theme.yaml` or `theme.turing-project`, drop the file or its enclosing folder onto the canvas, or pass it on the command line. Keep the referenced images alongside the theme in their original relative locations.
 
 - **Unmodified Turing Screen Design exports**: when the SHA-256 checksums stored in `theme.yaml` match `background.png` and `theme.turing-project`, the editor restores the exact editable project (original wallpaper, backdrop effects, vector shapes, image layers, custom sensors, groups, custom names, and advanced options) as a detached copy without altering the exported folder. If the export had no internal project name, the editor recovers the enclosing folder name.
-- **External or modified themes**: the editor creates a new project from `theme.yaml`, inferring the project name from the enclosing folder (or the custom `.yaml` filename). Static images are imported (`STATIC_IMAGES`), and supported text, **custom sensors (`CUSTOM`)**, and metric blocks (including fonts, explicit sizes, 9-position anchors, all 30 built-in metrics, and radial/history/bar options) remain editable. The import summary reports skipped items, such as unsupported sensors or missing images.
+- **External or modified themes**: the editor creates a new project from `theme.yaml`, inferring the project name from the enclosing folder (or the custom `.yaml` filename). Static images are imported (`STATIC_IMAGES`), and supported text, **custom sensors (`CUSTOM`)**, and metric blocks (including fonts, explicit sizes, 9-position anchors, all 42 built-in metrics, and radial/history/bar options) remain editable. The import summary reports skipped items, such as unsupported sensors or missing images.
 
 Imported themes and reopened exports start clean (not marked modified) and are written to the projects folder only when you click **Save** (**Ctrl + S**) or **Save as…** (**Ctrl + Shift + S**).
 

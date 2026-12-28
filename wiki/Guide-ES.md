@@ -20,10 +20,11 @@ La barra superior usa una cinta contraíble de 10 pestañas (**Archivo**, **Inic
 
 ### Empezar rápido desde una plantilla
 
-Abre **Archivo → Plantillas…** para elegir una de las 5 plantillas listas para usar (todas superan la comprobación de exportación sin avisos):
+Abre **Archivo → Plantillas…** para elegir una de las 6 plantillas listas para usar (todas superan la comprobación de exportación sin avisos):
 
 - **Compacto Moderno (3,5″ vertical)**: fondo degradado con tarjetas redondeadas y reloj.
 - **Escritorio Oscuro (3,5″ horizontal)**: indicadores de 270° para CPU/GPU con barras RAM/Disco.
+- **Monitor Completo Moderno (3,5″ horizontal)**: panel Bento completo: indicadores y curvas CPU/GPU, RAM/Swap, Disco, Ethernet y reloj.
 - **Panel completo (5″ horizontal)**: gráficos históricos, temperaturas, VRAM, red y reloj.
 - **Dial circular (2,1″ / 2,8″ redondo)**: indicador circular adaptado a pantallas redondas.
 - **Barra panorámica (9,2″ horizontal)**: diseño panorámico ajustado a 1920 × 462 px.
@@ -32,7 +33,7 @@ Abre **Archivo → Plantillas…** para elegir una de las 5 plantillas listas pa
 
 1. Ve a **Vista → Pantalla** para elegir el [tamaño y la orientación de la pantalla](Screens-ES). La cabecera muestra la resolución activa en píxeles.
 2. Suelta un PNG o un JPEG en el lienzo, o pulsa **Fondo** en **Inicio** o **Esenciales** para abrir una imagen. En **Vista → Estilo de fondo**, elige un fondo **Sólido**, **Degradado lineal** (con ángulo) o **Degradado radial**, y ajusta **Oscurecer (%)** o **Desenfoque (px)** para mejorar la legibilidad.
-3. Haz clic en una casilla para insertar el bloque en el centro del lienzo o arrástrala al lugar deseado. **Esenciales** reúne las mediciones habituales, **Texto** y **Añadir imagen** (capas PNG, JPEG y SVG); en **CPU y GPU**, **Memoria y disco**, **Red** y **Fecha y hora** encontrarás las **30 métricas integradas** y **Sensor personalizado** (`CUSTOM`). Consulta [Métricas y opciones](Metrics-ES) para ver la referencia completa.
+3. Haz clic en una casilla para insertar el bloque en el centro del lienzo o arrástrala al lugar deseado. **Esenciales** reúne las mediciones habituales, **Texto** y **Añadir imagen** (capas PNG, JPEG y SVG); en **CPU y GPU**, **Memoria y disco**, **Red** y **Fecha y hora** encontrarás las **42 métricas integradas** y **Sensor personalizado** (`CUSTOM`). Consulta [Métricas y opciones](Metrics-ES) para ver la referencia completa.
 4. En la pestaña **Dibujo**, inserta **Formas** vectoriales (**Cuadrado**, **Círculo**, **Línea**) con **Relleno**, **Grosor (px)** (1–64 px), **Opacidad (%)**, **Radio (px)**, 12 muestras de color o color RGB personalizado, además de capas **Añadir imagen**.
 5. Selecciona un bloque (o varios a la vez para editarlos en lote) y personalízalo en **Ajustes del bloque** a la derecha:
    - **Texto de la etiqueta**: edita el texto directamente y pulsa **Aplicar** (también puedes soltar un `.txt` UTF-8 sobre el lienzo para crear una etiqueta o sobre una existente para reemplazar su texto).
@@ -43,7 +44,6 @@ Abre **Archivo → Plantillas…** para elegir una de las 5 plantillas listas pa
    - **Color**, **Paleta del fondo** y cuentagotas: elige cualquier color RGB, pulsa uno de los hasta 5 colores dominantes extraídos automáticamente del fondo o usa el cuentagotas para tomar un color del lienzo (**Esc** cancela).
    - **Mostrar fondo del bloque** y **Mostrar etiqueta de medición**: actívalos o desactívalos cuando estén disponibles.
    - **Opciones avanzadas**: despliega esta sección para ajustar opciones por bloque (unidad, intervalo, mín./máx., contorno y color de pista de barra, formato de reloj, ángulos/grosor/sentido radial, puntos de historial/escala automática/ejes, etc. — ver [Métricas y opciones](Metrics-ES)).
-6. Si lo prefieres, despliega **Arrastrar estilos y colores** bajo **Ajustes del bloque** para soltar estilos o muestras de color directamente sobre un bloque.
 
 ![Panel Ajustes del bloque para una medición seleccionada](images/guide-block-settings.png)
 

@@ -27,39 +27,52 @@ pub enum Metric {
     Cpu,
     Gpu,
     Ram,
+    CpuLoad1,
+    CpuLoad5,
+    CpuLoad15,
     CpuFrequency,
     CpuTemperature,
     GpuTemperature,
     CpuFan,
     GpuFan,
     GpuMemoryUsed,
+    GpuMemoryTotal,
     GpuMemoryPercent,
+    GpuFrequency,
     GpuFps,
     RamUsed,
     RamFree,
     RamTotal,
     SwapPercent,
-    SwapUsed,
-    SwapFree,
-    SwapTotal,
     DiskPercent,
     DiskUsed,
     DiskFree,
     DiskTotal,
     EthernetDownload,
+    EthernetDownloaded,
     EthernetUpload,
+    EthernetUploaded,
     WifiDownload,
+    WifiDownloaded,
     WifiUpload,
+    WifiUploaded,
     Ping,
     Date,
     Time,
     Uptime,
+    UptimeSeconds,
+    WeatherTemperature,
+    WeatherTemperatureFelt,
+    WeatherUpdateTime,
+    WeatherHumidity,
+    WeatherDescription,
 }
 
 #[derive(Clone, Copy)]
 enum Formats {
     All,
     WithoutCircle,
+    WithoutText,
     TextAndHistory,
     Text,
 }
@@ -84,38 +97,52 @@ macro_rules! spec {
 }
 
 impl Metric {
-    pub const GROUPS: [&str; 7] = ["CPU", "GPU", "MEMORY", "DISK", "NET", "DATE", "UPTIME"];
-    pub const ALL: [Self; 30] = [
+    pub const GROUPS: [&str; 9] = [
+        "CPU", "GPU", "MEMORY", "DISK", "NET", "PING", "DATE", "UPTIME", "WEATHER",
+    ];
+    pub const ALL: [Self; 42] = [
         Self::Cpu,
         Self::Gpu,
         Self::Ram,
+        Self::CpuLoad1,
+        Self::CpuLoad5,
+        Self::CpuLoad15,
         Self::CpuFrequency,
         Self::CpuTemperature,
         Self::GpuTemperature,
         Self::CpuFan,
         Self::GpuFan,
         Self::GpuMemoryUsed,
+        Self::GpuMemoryTotal,
         Self::GpuMemoryPercent,
+        Self::GpuFrequency,
         Self::GpuFps,
         Self::RamUsed,
         Self::RamFree,
         Self::RamTotal,
         Self::SwapPercent,
-        Self::SwapUsed,
-        Self::SwapFree,
-        Self::SwapTotal,
         Self::DiskPercent,
         Self::DiskUsed,
         Self::DiskFree,
         Self::DiskTotal,
         Self::EthernetDownload,
+        Self::EthernetDownloaded,
         Self::EthernetUpload,
+        Self::EthernetUploaded,
         Self::WifiDownload,
+        Self::WifiDownloaded,
         Self::WifiUpload,
+        Self::WifiUploaded,
         Self::Ping,
         Self::Date,
         Self::Time,
         Self::Uptime,
+        Self::UptimeSeconds,
+        Self::WeatherTemperature,
+        Self::WeatherTemperatureFelt,
+        Self::WeatherUpdateTime,
+        Self::WeatherHumidity,
+        Self::WeatherDescription,
     ];
 
     fn spec(self) -> Spec {
@@ -152,6 +179,39 @@ impl Metric {
                 50.0,
                 100,
                 All
+            ),
+            Self::CpuLoad1 => spec!(
+                MetricCpuLoad1,
+                "Charge CPU 1m",
+                ["CPU", "LOAD", "ONE"],
+                "TEXT",
+                "25%",
+                "100%",
+                25.0,
+                100,
+                Text
+            ),
+            Self::CpuLoad5 => spec!(
+                MetricCpuLoad5,
+                "Charge CPU 5m",
+                ["CPU", "LOAD", "FIVE"],
+                "TEXT",
+                "20%",
+                "100%",
+                20.0,
+                100,
+                Text
+            ),
+            Self::CpuLoad15 => spec!(
+                MetricCpuLoad15,
+                "Charge CPU 15m",
+                ["CPU", "LOAD", "FIFTEEN"],
+                "TEXT",
+                "15%",
+                "100%",
+                15.0,
+                100,
+                Text
             ),
             Self::CpuFrequency => spec!(
                 MetricCpuFrequency,
@@ -219,6 +279,17 @@ impl Metric {
                 100,
                 Text
             ),
+            Self::GpuMemoryTotal => spec!(
+                MetricGpuMemoryTotal,
+                "VRAM totale",
+                ["GPU", "MEMORY_TOTAL"],
+                "TEXT",
+                "16384 M",
+                "99999 M",
+                0.0,
+                100,
+                Text
+            ),
             Self::GpuMemoryPercent => spec!(
                 MetricGpuMemoryPercent,
                 "VRAM %",
@@ -230,6 +301,17 @@ impl Metric {
                 100,
                 All
             ),
+            Self::GpuFrequency => spec!(
+                MetricGpuFrequency,
+                "Fréq. GPU",
+                ["GPU", "FREQUENCY"],
+                "TEXT",
+                "2.10 GHz",
+                "9.99 GHz",
+                2.1,
+                4,
+                WithoutCircle
+            ),
             Self::GpuFps => spec!(
                 MetricGpuFps,
                 "FPS GPU",
@@ -239,7 +321,7 @@ impl Metric {
                 "999 FPS",
                 60.0,
                 144,
-                WithoutCircle
+                All
             ),
             Self::RamUsed => spec!(
                 MetricRamUsed,
@@ -283,40 +365,7 @@ impl Metric {
                 "100%",
                 20.0,
                 100,
-                All
-            ),
-            Self::SwapUsed => spec!(
-                MetricSwapUsed,
-                "Swap utilisé",
-                ["MEMORY", "SWAP"],
-                "USED",
-                "1024 M",
-                "99999 M",
-                0.0,
-                100,
-                Text
-            ),
-            Self::SwapFree => spec!(
-                MetricSwapFree,
-                "Swap libre",
-                ["MEMORY", "SWAP"],
-                "FREE",
-                "7168 M",
-                "99999 M",
-                0.0,
-                100,
-                Text
-            ),
-            Self::SwapTotal => spec!(
-                MetricSwapTotal,
-                "Swap total",
-                ["MEMORY", "SWAP"],
-                "TOTAL",
-                "8192 M",
-                "99999 M",
-                0.0,
-                100,
-                Text
+                WithoutText
             ),
             Self::DiskPercent => spec!(
                 MetricDiskPercent,
@@ -373,6 +422,17 @@ impl Metric {
                 10_000_000,
                 TextAndHistory
             ),
+            Self::EthernetDownloaded => spec!(
+                MetricEthernetDownloaded,
+                "Ethernet reçu",
+                ["NET", "ETH", "DOWNLOADED"],
+                "TEXT",
+                "4.8 G",
+                "999.9 G",
+                0.0,
+                100,
+                Text
+            ),
             Self::EthernetUpload => spec!(
                 MetricEthernetUpload,
                 "Ethernet ↑",
@@ -383,6 +443,17 @@ impl Metric {
                 1_100_000.0,
                 3_000_000,
                 TextAndHistory
+            ),
+            Self::EthernetUploaded => spec!(
+                MetricEthernetUploaded,
+                "Ethernet envoyé",
+                ["NET", "ETH", "UPLOADED"],
+                "TEXT",
+                "1.2 G",
+                "999.9 G",
+                0.0,
+                100,
+                Text
             ),
             Self::WifiDownload => spec!(
                 MetricWifiDownload,
@@ -395,6 +466,17 @@ impl Metric {
                 65_000,
                 TextAndHistory
             ),
+            Self::WifiDownloaded => spec!(
+                MetricWifiDownloaded,
+                "Wi-Fi reçu",
+                ["NET", "WLO", "DOWNLOADED"],
+                "TEXT",
+                "1.5 G",
+                "999.9 G",
+                0.0,
+                100,
+                Text
+            ),
             Self::WifiUpload => spec!(
                 MetricWifiUpload,
                 "Wi-Fi ↑",
@@ -406,16 +488,27 @@ impl Metric {
                 20_000,
                 TextAndHistory
             ),
+            Self::WifiUploaded => spec!(
+                MetricWifiUploaded,
+                "Wi-Fi envoyé",
+                ["NET", "WLO", "UPLOADED"],
+                "TEXT",
+                "420 M",
+                "999.9 G",
+                0.0,
+                100,
+                Text
+            ),
             Self::Ping => spec!(
                 MetricPing,
                 "Ping",
-                ["NET", "PING"],
+                ["PING"],
                 "TEXT",
                 "18 ms",
                 "999 ms",
                 18.0,
                 150,
-                TextAndHistory
+                All
             ),
             Self::Date => spec!(
                 MetricDate,
@@ -446,6 +539,72 @@ impl Metric {
                 "TEXT",
                 tr!(UptimeSample),
                 "999 days, 23:59:59",
+                0.0,
+                100,
+                Text
+            ),
+            Self::UptimeSeconds => spec!(
+                MetricUptimeSeconds,
+                "Uptime (s)",
+                ["UPTIME", "SECONDS"],
+                "TEXT",
+                "4294036",
+                "99999999",
+                0.0,
+                100,
+                Text
+            ),
+            Self::WeatherTemperature => spec!(
+                MetricWeatherTemperature,
+                "Météo temp.",
+                ["WEATHER", "TEMPERATURE"],
+                "TEXT",
+                "17.5°C",
+                "-25.0°C",
+                17.5,
+                50,
+                Text
+            ),
+            Self::WeatherTemperatureFelt => spec!(
+                MetricWeatherTemperatureFelt,
+                "Météo ressentie",
+                ["WEATHER", "TEMPERATURE_FELT"],
+                "TEXT",
+                "(17.2°C)",
+                "(-25.0°C)",
+                17.2,
+                50,
+                Text
+            ),
+            Self::WeatherUpdateTime => spec!(
+                MetricWeatherUpdateTime,
+                "Météo MAJ",
+                ["WEATHER", "UPDATE_TIME"],
+                "TEXT",
+                "@15:33",
+                "@23:59",
+                0.0,
+                100,
+                Text
+            ),
+            Self::WeatherHumidity => spec!(
+                MetricWeatherHumidity,
+                "Météo humidité",
+                ["WEATHER", "HUMIDITY"],
+                "TEXT",
+                "45%",
+                "100%",
+                45.0,
+                100,
+                Text
+            ),
+            Self::WeatherDescription => spec!(
+                MetricWeatherDescription,
+                "Météo état",
+                ["WEATHER", "WEATHER_DESCRIPTION"],
+                "TEXT",
+                "Cloudy",
+                "Partly cloudy",
                 0.0,
                 100,
                 Text
@@ -507,7 +666,11 @@ impl Metric {
             Self::Cpu => ("5%", 5.0),
             Self::Gpu => ("2%", 2.0),
             Self::Ram => ("12%", 12.0),
+            Self::CpuLoad1 => ("3%", 3.0),
+            Self::CpuLoad5 => ("4%", 4.0),
+            Self::CpuLoad15 => ("5%", 5.0),
             Self::CpuFrequency => ("0.80 GHz", 0.8),
+            Self::GpuFrequency => ("0.40 GHz", 0.4),
             Self::CpuTemperature => ("38°C", 38.0),
             Self::GpuTemperature => ("34°C", 34.0),
             Self::CpuFan => ("25%", 25.0),
@@ -518,7 +681,6 @@ impl Metric {
             Self::RamUsed => ("8192 M", 0.0),
             Self::RamFree => ("57344 M", 0.0),
             Self::SwapPercent => ("0%", 0.0),
-            Self::SwapUsed => ("0 M", 0.0),
             Self::Ping => ("12 ms", 12.0),
             Self::EthernetDownload
             | Self::EthernetUpload
@@ -542,9 +704,22 @@ impl Metric {
             Formats::All => true,
             // Upstream 3.10 gives its radial renderer a string for CPU frequency.
             Formats::WithoutCircle => style != Presentation::Radial,
+            Formats::WithoutText => style != Presentation::Value,
             Formats::TextAndHistory => matches!(style, Presentation::Value | Presentation::History),
             Formats::Text => style == Presentation::Value,
         }
+    }
+
+    pub fn default_presentation(self) -> Presentation {
+        if self.supports(Presentation::Value) {
+            Presentation::Value
+        } else {
+            Presentation::Bar
+        }
+    }
+
+    pub fn default_interval(self) -> i32 {
+        if self.group() == "WEATHER" { 300 } else { 1 }
     }
 }
 

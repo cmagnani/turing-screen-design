@@ -8,8 +8,8 @@ use crate::sensors::LiveSnapshot;
 pub use crate::theme::METER_TRACK;
 use crate::theme::{
     BackdropFill, Color, Content, Element, Guides, Item, MAX_SHAPE_LINE_WIDTH, Point, Presentation,
-    RadialStyle, Rect, Shape, ShapeStyle, Size, TextAlign, Theme, VerticalAlign, radial_text_rect,
-    radial_width,
+    RadialDecoration, RadialStyle, Rect, Shape, ShapeStyle, Size, TextAlign, Theme, VerticalAlign,
+    radial_text_rect, radial_width,
 };
 
 pub use crate::theme::DEFAULT_FONT as MONITOR_FONT;
@@ -873,8 +873,7 @@ fn draw_items(
                         item.vertical_alignment(),
                     )?,
                     Bar => {
-                        let mut filled = value;
-                        filled.size.width = (f64::from(value.size.width) * fill).floor() as i32;
+                        let filled = bar_fill_rect(value, fill, item.reverse_direction());
                         rectangle(context, filled);
                         set_color(context, item.color);
                         context.fill()?;
@@ -884,7 +883,7 @@ fn draw_items(
                         let radial = item.radial_style();
                         draw_radial(context, value, fill, item.color, radial)?;
                         if radial.show_text {
-                            let text_rect = radial_text_rect(value);
+                            let text_rect = offset_rect(radial_text_rect(value), radial.text_offset);
                             draw_text(
                                 context,
                                 &sensor.sample,
@@ -950,8 +949,7 @@ fn draw_items(
                         item.vertical_alignment(),
                     )?,
                     Bar => {
-                        let mut filled = value;
-                        filled.size.width = (f64::from(value.size.width) * fill()).floor() as i32;
+                        let filled = bar_fill_rect(value, fill(), item.reverse_direction());
                         rectangle(context, filled);
                         set_color(context, item.color);
                         context.fill()?;
@@ -971,7 +969,7 @@ fn draw_items(
                         let radial = item.radial_style();
                         draw_radial(context, value, fill(), item.color, radial)?;
                         if radial.show_text {
-                            let text_rect = radial_text_rect(value);
+                            let text_rect = offset_rect(radial_text_rect(value), radial.text_offset);
                             draw_text(
                                 context,
                                 &display_text,
@@ -1114,6 +1112,36 @@ fn draw_history(
     context.restore()
 }
 
+fn offset_rect(rect: Rect, [dx, dy]: [i32; 2]) -> Rect {
+    Rect::new(
+        rect.position.x + dx,
+        rect.position.y + dy,
+        rect.size.width,
+        rect.size.height,
+    )
+}
+
+fn bar_fill_rect(rect: Rect, fraction: f64, reverse: bool) -> Rect {
+    let f = fraction.clamp(0.0, 1.0);
+    if rect.size.width > rect.size.height {
+        let filled_w = (f64::from(rect.size.width) * f).floor() as i32;
+        let x = if reverse {
+            rect.position.x + rect.size.width - filled_w
+        } else {
+            rect.position.x
+        };
+        Rect::new(x, rect.position.y, filled_w, rect.size.height)
+    } else {
+        let filled_h = (f64::from(rect.size.height) * f).floor() as i32;
+        let y = if reverse {
+            rect.position.y
+        } else {
+            rect.position.y + rect.size.height - filled_h
+        };
+        Rect::new(rect.position.x, y, rect.size.width, filled_h)
+    }
+}
+
 fn draw_radial(
     context: &Context,
     rect: Rect,
@@ -1121,6 +1149,17 @@ fn draw_radial(
     color: Color,
     radial: RadialStyle,
 ) -> Result<(), cairo::Error> {
+    context.save()?;
+    if let Some([x1, y1, x2, y2]) = radial.custom_bbox {
+        let clip_rect = Rect::new(
+            rect.position.x + x1,
+            rect.position.y + y1,
+            (x2 - x1).max(0),
+            (y2 - y1).max(0),
+        );
+        rectangle(context, clip_rect);
+        context.clip();
+    }
     let start = f64::from(radial.angle_start).to_radians();
     let delta = if radial.clockwise {
         (radial.angle_end - radial.angle_start).rem_euclid(360)
@@ -1142,31 +1181,64 @@ fn draw_radial(
     let radius = (f64::from(rect.size.width) - width) / 2.0;
     let (x, y) = (f64::from(center.x), f64::from(center.y));
     context.set_line_width(width);
-    let stroke_arc = |context: &Context, end: f64| {
+    let stroke_arc = |context: &Context, a: f64, b: f64| {
         context.new_sub_path();
         if radial.clockwise {
-            context.arc(x, y, radius, start, end);
+            context.arc(x, y, radius, a, b);
         } else {
-            context.arc_negative(x, y, radius, start, end);
+            context.arc_negative(x, y, radius, a, b);
         }
         context.stroke()
     };
+    let draw_cap = |context: &Context, angle: f64, cap_color: Color| -> Result<(), cairo::Error> {
+        set_color(context, cap_color);
+        context.new_sub_path();
+        context.arc(
+            x + angle.cos() * radius,
+            y + angle.sin() * radius,
+            width / 2.0,
+            0.0,
+            std::f64::consts::TAU,
+        );
+        context.fill()
+    };
+    let full_end = if radial.clockwise {
+        start + span
+    } else {
+        start - span
+    };
     if let Some(track) = radial.bar_background {
         set_color(context, track);
-        let full_end = if radial.clockwise {
-            start + span
-        } else {
-            start - span
-        };
-        stroke_arc(context, full_end)?;
+        stroke_arc(context, start, full_end)?;
+        if radial.bar_decoration == RadialDecoration::Ellipse {
+            draw_cap(context, full_end, track)?;
+        }
+    }
+    let dir = if radial.clockwise { 1.0 } else { -1.0 };
+    let value_span = span * fraction.clamp(0.0, 1.0);
+    let value_end = start + dir * value_span;
+    if radial.bar_decoration == RadialDecoration::Ellipse {
+        draw_cap(context, start, color)?;
+        draw_cap(context, value_end, color)?;
     }
     set_color(context, color);
-    let value_end = if radial.clockwise {
-        start + span * fraction
+    if radial.angle_sep > 0 && radial.angle_steps > 1 {
+        let step = span / f64::from(radial.angle_steps);
+        let gap = f64::from(radial.angle_sep).to_radians().min(step * 0.9);
+        let seg_count = (value_span / step).floor() as i32;
+        for i in 0..seg_count {
+            let a = start + dir * f64::from(i) * step;
+            let b = start + dir * (f64::from(i + 1) * step - gap);
+            stroke_arc(context, a, b)?;
+        }
+        let rem_start = start + dir * f64::from(seg_count) * step;
+        if (value_end - rem_start).abs() > 1e-4 {
+            stroke_arc(context, rem_start, value_end)?;
+        }
     } else {
-        start - span * fraction
-    };
-    stroke_arc(context, value_end)
+        stroke_arc(context, start, value_end)?;
+    }
+    context.restore()
 }
 
 fn draw_text(
@@ -1353,10 +1425,12 @@ mod tests {
             angle_start: 180,
             angle_end: 0,
             angle_sep: 0,
+            angle_steps: 10,
             clockwise: false,
             bar_background: None,
             show_text: false,
             font_color: None,
+            ..RadialStyle::default()
         };
         // Counterclockwise from 180° (left) to 0° (right) goes through 90° (bottom).
         let (top, bottom) = render(ccw_no_track);
@@ -1703,5 +1777,37 @@ mod tests {
         assert_ne!(pixel(10, 10), pixel(300, 10));
         assert_eq!(pixel(160, 240), 0x0000_ff00);
         assert!(pixel(160, 120) != 0x00ff_ffff);
+    }
+
+    #[test]
+    fn bar_fill_respects_reverse_direction_and_radial_supports_ellipse_and_offset() {
+        let h_rect = Rect::new(10, 20, 100, 10);
+        assert_eq!(bar_fill_rect(h_rect, 0.25, false), Rect::new(10, 20, 25, 10));
+        assert_eq!(bar_fill_rect(h_rect, 0.25, true), Rect::new(85, 20, 25, 10));
+
+        let v_rect = Rect::new(10, 20, 10, 100);
+        assert_eq!(bar_fill_rect(v_rect, 0.25, false), Rect::new(10, 95, 10, 25));
+        assert_eq!(bar_fill_rect(v_rect, 0.25, true), Rect::new(10, 20, 10, 25));
+
+        assert_eq!(offset_rect(Rect::new(10, 20, 40, 40), [5, -3]), Rect::new(15, 17, 40, 40));
+
+        let mut surface = cairo::ImageSurface::create(cairo::Format::Rgb24, 100, 100).unwrap();
+        let context = Context::new(&surface).unwrap();
+        set_color(&context, [0, 0, 0]);
+        context.paint().unwrap();
+        let radial = RadialStyle {
+            width: Some(10),
+            angle_start: 135,
+            angle_end: 45,
+            angle_sep: 5,
+            angle_steps: 10,
+            bar_decoration: RadialDecoration::Ellipse,
+            custom_bbox: Some([5, 5, 95, 95]),
+            ..RadialStyle::default()
+        };
+        draw_radial(&context, Rect::new(0, 0, 100, 100), 0.6, [0, 255, 0], radial).unwrap();
+        drop(context);
+        let data = surface.data().unwrap();
+        assert!(data.iter().any(|&b| b > 0));
     }
 }

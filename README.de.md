@@ -2,13 +2,14 @@
 
 [English](README.md) · [Français](README.fr.md) · **Deutsch** · [Español](README.es.md) · [Wiki](https://github.com/cmagnani/turing-screen-design/wiki)
 
-Turing Screen Design ist ein eigenständiger Linux-Editor zum Erstellen von Designs für [Turing Smart Screen Python](https://github.com/mathoudebine/turing-smart-screen-python). Der in Rust mit GTK4 entwickelte Editor bietet Vorlagen, ein Menüband mit 10 Registern, Vektorformen, Bildebenen, Verlaufshintergründe mit Effekten, 30 Messwerte plus eigene Sensoren, simulierte und Live-Linux-Vorschauen, verlustfrei wieder bearbeitbare Exporte sowie **Installieren & Testen** direkt in Turing Smart Screen Python.
+Turing Screen Design ist ein eigenständiger Linux-Editor zum Erstellen von Designs für [Turing Smart Screen Python](https://github.com/mathoudebine/turing-smart-screen-python). Der in Rust mit GTK4 entwickelte Editor bietet Vorlagen, ein Menüband mit 10 Registern, Vektorformen, Bildebenen, Verlaufshintergründe mit Effekten, 42 Messwerte plus eigene Sensoren, simulierte und Live-Linux-Vorschauen, verlustfrei wieder bearbeitbare Exporte sowie **Installieren & Testen** direkt in Turing Smart Screen Python.
 
 ## Funktionen
 
 - Alle 11 von Turing Smart Screen Python 3.10.0 unterstützten Bildschirmgrößen im Hoch- und Querformat, mit kreisförmiger Vorschau und sichtbarem 9,2″-Bereich.
-- **5 Startvorlagen** (**Datei → Vorlagen …**), die alle Exportprüfungen ohne Hinweise bestehen (3,5″ Hochformat, 3,5″ Querformat, 5″ Querformat, 2,1″/2,8″ rund und 9,2″ Querformat).
-- **30 integrierte Messwerte** für CPU, GPU (inkl. VRAM belegt, VRAM % und FPS), RAM, Swap, Laufwerk, Netzwerk (inkl. Ping), Uhrzeit und Laufzeit sowie **eigene Sensoren (`CUSTOM`)**.
+- **6 Startvorlagen** (**Datei → Vorlagen …**), die alle Exportprüfungen ohne Hinweise bestehen (3,5″ Hochformat, zwei 3,5″ Querformat, 5″ Querformat, 2,1″/2,8″ rund und 9,2″ Querformat).
+- **42 integrierte Messwerte** für CPU (inkl. 1m-/5m-/15m-Last), GPU (VRAM belegt/gesamt/%, Takt, FPS), RAM, Swap, Laufwerk, Netzwerk (Raten, Gesamtwerte, Ping), Uhrzeit, Laufzeit und **Wetter** (Temperatur, gefühlt, Luftfeuchte, Wetterlage, Update) sowie **eigene Sensoren (`CUSTOM`)**.
+- **Theme-Metadaten & erweiterte Widget-Optionen**: **Autor** und **RGB-LED** (`RGB_LED`) unter **Ansicht → Thema**, dazu **Min.-Breite** für Text, **Umgekehrte Richtung** für Balken sowie radiale **Segmente**, **Abstand**, **Abgerundete Enden**, **Textversatz** und **Zuschnitt**.
 - **Register Zeichnen & Bildebenen**: Vektorformen (**Quadrat**, **Kreis**, **Linie**) mit Füllung, Stärke (1–64 px), Deckkraft, Eckenradius und 12 Farbfeldern sowie PNG-/JPEG-/SVG-Bildebenen (`STATIC_IMAGES`).
 - **Hintergrundstil & -effekte**: einfarbig, linearer Verlauf (mit Winkel) oder radialer Verlauf, Abdunkeln (%) und Weichzeichnen (px).
 - Einklappbares Menüband mit 10 Registern, Klick-/Drag-and-drop-Einfügung, Auswahlrahmen, **Raster** & **Einrasten** (4/8/10/16 px), Kopieren/Einfügen & Stil kopieren/einfügen, Ausrichten/Verteilen, einklappbare **Ebenen** mit Umbenennen sowie **Ausblenden/Sperren** und 50-stufiges **Rückgängig / Wiederholen**.
@@ -29,7 +30,7 @@ Sie können auch eine `.turing-project`-Datei, eine `theme.yaml`-Datei oder eine
 ## Design erstellen, exportieren und testen
 
 1. Starten Sie über **Datei → Vorlagen …** oder wählen Sie Bildschirmgröße und -ausrichtung unter **Ansicht → Bildschirm**, ziehen Sie ein PNG-/JPEG-Bild auf die Arbeitsfläche oder gestalten Sie den Hintergrund unter **Ansicht → Hintergrundstil**.
-2. Fügen Sie **Text**, **Bild einfügen** (PNG, JPEG, SVG), Messwerte, **Eigener Sensor** oder **Zeichnen**-Formen per Klick oder Drag-and-drop hinzu. Passen Sie sie unter **Blockeinstellungen** (**Hintergrundpalette**, **Pipette**, **Erweiterte Optionen**) an oder klappen Sie **Stile und Farben ziehen** aus.
+2. Fügen Sie **Text**, **Bild einfügen** (PNG, JPEG, SVG), Messwerte, **Eigener Sensor** oder **Zeichnen**-Formen per Klick oder Drag-and-drop hinzu. Passen Sie sie unter **Blockeinstellungen** (**Hintergrundpalette**, **Pipette**, **Erweiterte Optionen**) an.
 3. Ordnen Sie die Elemente mit Auswahlrahmen, **Ansicht → Raster**, Zwischenablage unter **Start**, **Anordnen**, **Geometrie (px)** und **Ebenen** (ausblenden/sperren, gruppieren, umbenennen) an. Mit **Strg + Mausrad** zoomen Sie, mit **Leertaste + Ziehen** verschieben Sie die Ansicht, und mit **Rückgängig / Wiederholen** (`Strg + Z` / `Strg + Umschalt + Z`) kehren Sie Schritte um.
 4. Aktivieren Sie bei Bedarf **Umrisse** unter **Ansicht** und öffnen Sie **Vorschau** für **Leerlauf**, **Unter Last**, **Maximalwerte** oder **Live (Linux)**. Beheben Sie Hinweise der **Theme-Prüfung**.
 5. Klicken Sie auf **Exportieren**, um `theme.yaml`, `background.png` und `theme.turing-project` zu erzeugen (Formen werden in `background.png` eingebettet und bleiben in `theme.turing-project` bearbeitbar), oder nutzen Sie **Datei → Installieren & Testen**, nachdem Sie Ihren Turing Smart Screen Python-Ordner in den **Einstellungen** eingetragen haben.

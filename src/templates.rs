@@ -1,7 +1,8 @@
 use crate::i18n::Message;
 use crate::metric::Metric;
 use crate::theme::{
-    BackdropFill, HistoryStyle, Presentation, Profile, RadialStyle, Rect, Shape, ShapeStyle, Theme,
+    BackdropFill, HistoryStyle, Presentation, Profile, RadialStyle, Rect, Shape, ShapeStyle,
+    TextAlign, Theme, VerticalAlign,
 };
 
 pub struct Template {
@@ -26,6 +27,13 @@ pub const ALL: &[Template] = &[
         title: Message::TemplateDeskTitle,
         description: Message::TemplateDeskDesc,
         build: desk_landscape,
+    },
+    Template {
+        #[cfg(test)]
+        id: "modern-monitor-35-landscape",
+        title: Message::TemplateModernMonitorTitle,
+        description: Message::TemplateModernMonitorDesc,
+        build: modern_monitor_landscape,
     },
     Template {
         #[cfg(test)]
@@ -98,6 +106,104 @@ fn place_text_box(
     el
 }
 
+fn bordered_card(
+    theme: &mut Theme,
+    rect: Rect,
+    fill: [u8; 3],
+    alpha: u8,
+    border: [u8; 3],
+    border_alpha: u8,
+    radius: i32,
+) {
+    card(theme, rect, fill, alpha, radius);
+    let el = theme.place_shape(
+        Shape::Square,
+        rect.center(),
+        border,
+        ShapeStyle {
+            filled: false,
+            line_width: 1,
+            alpha: border_alpha,
+            corner_radius: radius,
+        },
+    );
+    if let Some(item) = theme.item_mut(el) {
+        item.rect = rect;
+    }
+}
+
+fn accent_line(theme: &mut Theme, rect: Rect, color: [u8; 3], alpha: u8, line_width: i32) {
+    let el = theme.place_shape(
+        Shape::Line,
+        rect.center(),
+        color,
+        ShapeStyle {
+            filled: false,
+            line_width,
+            alpha,
+            corner_radius: 0,
+        },
+    );
+    if let Some(item) = theme.item_mut(el) {
+        item.rect = rect;
+    }
+}
+
+fn styled_label(
+    theme: &mut Theme,
+    text: &str,
+    rect: Rect,
+    color: [u8; 3],
+    font: &str,
+    size: i32,
+    align: TextAlign,
+) -> crate::theme::Element {
+    let el = place_text_box(theme, text, rect, color);
+    if let Some(item) = theme.item_mut(el) {
+        item.font = Some(font.to_owned());
+        item.font_size = Some(size);
+        item.alignment = Some(align);
+        item.vertical_alignment = Some(VerticalAlign::Middle);
+    }
+    el
+}
+
+#[allow(clippy::too_many_arguments)]
+fn styled_metric(
+    theme: &mut Theme,
+    metric: Metric,
+    presentation: Presentation,
+    rect: Rect,
+    color: [u8; 3],
+    font: &str,
+    size: i32,
+    align: TextAlign,
+) -> crate::theme::Element {
+    let el = place_metric_box(theme, metric, presentation, rect, color, false, false);
+    if let Some(item) = theme.item_mut(el) {
+        item.font = Some(font.to_owned());
+        item.font_size = Some(size);
+        item.alignment = Some(align);
+        item.vertical_alignment = Some(VerticalAlign::Middle);
+    }
+    el
+}
+
+fn styled_bar(
+    theme: &mut Theme,
+    metric: Metric,
+    rect: Rect,
+    color: [u8; 3],
+    track: [u8; 3],
+) -> crate::theme::Element {
+    let el = place_metric_box(theme, metric, Presentation::Bar, rect, color, false, false);
+    if let Some(item) = theme.item_mut(el) {
+        item.options.bar_outline = false;
+        item.options.bar_track_color = Some(track);
+    }
+    el
+}
+
 fn compact_portrait() -> Theme {
     let mut theme = Theme::default();
     theme.change_profile(Profile::from_display("3.5", "portrait").unwrap());
@@ -142,10 +248,12 @@ fn desk_landscape() -> Theme {
             angle_start: 135,
             angle_end: 45,
             angle_sep: 0,
+            angle_steps: 10,
             clockwise: true,
             bar_background: Some([44, 58, 82]),
             show_text: true,
             font_color: Some([235, 245, 255]),
+            ..RadialStyle::default()
         });
     }
     place_text_box(&mut theme, "CPU", Rect::new(82, 160, 82, 22), [154, 184, 255]);
@@ -156,10 +264,12 @@ fn desk_landscape() -> Theme {
             angle_start: 135,
             angle_end: 45,
             angle_sep: 0,
+            angle_steps: 10,
             clockwise: true,
             bar_background: Some([44, 58, 82]),
             show_text: true,
             font_color: Some([235, 245, 255]),
+            ..RadialStyle::default()
         });
     }
     place_text_box(&mut theme, "GPU", Rect::new(316, 160, 82, 22), [119, 227, 189]);
@@ -169,6 +279,170 @@ fn desk_landscape() -> Theme {
     place_metric_box(&mut theme, Metric::DiskPercent, Presentation::Bar, Rect::new(248, 218, 206, 34), [255, 202, 123], false, true);
     place_metric_box(&mut theme, Metric::EthernetDownload, Presentation::Value, Rect::new(28, 260, 206, 34), [56, 217, 245], false, true);
     place_metric_box(&mut theme, Metric::Time, Presentation::Value, Rect::new(248, 260, 206, 34), [235, 245, 255], false, false);
+    theme
+}
+
+fn modern_monitor_landscape() -> Theme {
+    const FONT_MONO_BOLD: &str = "jetbrains-mono/JetBrainsMono-Bold.ttf";
+    const FONT_MONO_REG: &str = "jetbrains-mono/JetBrainsMono-Regular.ttf";
+    const FONT_SANS_BOLD: &str = "roboto/Roboto-Bold.ttf";
+
+    const CARD_FILL: [u8; 3] = [19, 27, 44];
+    const CARD_BORDER: [u8; 3] = [82, 112, 160];
+    const INSET_FILL: [u8; 3] = [11, 17, 29];
+    const TRACK: [u8; 3] = [33, 46, 70];
+
+    const TEXT_PRIMARY: [u8; 3] = [236, 244, 255];
+    const TEXT_MUTED: [u8; 3] = [138, 158, 188];
+    const CYAN: [u8; 3] = [56, 208, 255];
+    const EMERALD: [u8; 3] = [52, 211, 153];
+    const AMBER: [u8; 3] = [251, 168, 76];
+    const VIOLET: [u8; 3] = [167, 139, 250];
+    const GOLD: [u8; 3] = [251, 191, 36];
+    const SKY: [u8; 3] = [56, 189, 248];
+    const TEAL: [u8; 3] = [74, 222, 198];
+
+    let mut theme = Theme::default();
+    theme.change_profile(Profile::from_display("3.5", "landscape").unwrap());
+    theme.set_backdrop_fill(BackdropFill::LinearGradient {
+        start: [9, 13, 24],
+        end: [17, 24, 42],
+        angle: 135,
+    });
+
+    let radial_style = RadialStyle {
+        width: Some(8),
+        angle_start: 135,
+        angle_end: 45,
+        angle_sep: 0,
+        angle_steps: 10,
+        clockwise: true,
+        bar_background: Some(TRACK),
+        show_text: true,
+        font_color: Some(TEXT_PRIMARY),
+        ..RadialStyle::default()
+    };
+
+    // Band 1 — Header bar
+    bordered_card(&mut theme, Rect::new(8, 8, 464, 36), CARD_FILL, 238, CARD_BORDER, 68, 8);
+    accent_line(&mut theme, Rect::new(15, 15, 4, 22), CYAN, 255, 3);
+    accent_line(&mut theme, Rect::new(103, 14, 4, 24), CARD_BORDER, 80, 1);
+    accent_line(&mut theme, Rect::new(287, 14, 4, 24), CARD_BORDER, 80, 1);
+
+    styled_label(&mut theme, "MONITOR", Rect::new(23, 14, 78, 24), TEXT_PRIMARY, FONT_SANS_BOLD, 12, TextAlign::Left);
+    styled_label(&mut theme, "UP", Rect::new(110, 16, 24, 20), TEXT_MUTED, FONT_MONO_BOLD, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::Uptime, Presentation::Value, Rect::new(134, 14, 150, 24), [186, 204, 230], FONT_MONO_REG, 10, TextAlign::Left);
+    let date = styled_metric(&mut theme, Metric::Date, Presentation::Value, Rect::new(294, 14, 84, 24), [160, 186, 224], FONT_MONO_REG, 11, TextAlign::Center);
+    if let Some(item) = theme.item_mut(date) {
+        item.options.format = Some("dd/MM/yyyy".to_owned());
+    }
+    let time = styled_metric(&mut theme, Metric::Time, Presentation::Value, Rect::new(382, 12, 84, 28), CYAN, FONT_MONO_BOLD, 14, TextAlign::Right);
+    if let Some(item) = theme.item_mut(time) {
+        item.options.format = Some("HH:mm:ss".to_owned());
+    }
+
+    // Band 2A — CPU Card
+    bordered_card(&mut theme, Rect::new(8, 52, 228, 158), CARD_FILL, 238, CARD_BORDER, 68, 10);
+    accent_line(&mut theme, Rect::new(18, 53, 44, 4), CYAN, 255, 2);
+    bordered_card(&mut theme, Rect::new(16, 168, 212, 34), INSET_FILL, 230, CYAN, 42, 6);
+
+    styled_label(&mut theme, "CPU", Rect::new(18, 58, 42, 18), CYAN, FONT_SANS_BOLD, 12, TextAlign::Left);
+    styled_metric(&mut theme, Metric::CpuFrequency, Presentation::Value, Rect::new(136, 57, 92, 20), [168, 224, 255], FONT_MONO_BOLD, 11, TextAlign::Right);
+    let cpu_radial = styled_metric(&mut theme, Metric::Cpu, Presentation::Radial, Rect::new(16, 79, 86, 86), CYAN, FONT_MONO_BOLD, 16, TextAlign::Center);
+    if let Some(item) = theme.item_mut(cpu_radial) {
+        item.options.radial = Some(radial_style);
+    }
+    styled_label(&mut theme, "TEMP", Rect::new(108, 80, 38, 20), TEXT_MUTED, FONT_MONO_REG, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::CpuTemperature, Presentation::Value, Rect::new(150, 80, 78, 20), AMBER, FONT_MONO_BOLD, 12, TextAlign::Right);
+    styled_bar(&mut theme, Metric::CpuTemperature, Rect::new(104, 100, 132, 20), AMBER, TRACK);
+    styled_label(&mut theme, "FAN", Rect::new(108, 124, 38, 20), TEXT_MUTED, FONT_MONO_REG, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::CpuFan, Presentation::Value, Rect::new(150, 124, 78, 20), [220, 232, 248], FONT_MONO_BOLD, 12, TextAlign::Right);
+    styled_bar(&mut theme, Metric::CpuFan, Rect::new(104, 144, 132, 20), [120, 198, 240], TRACK);
+    let cpu_hist = styled_metric(&mut theme, Metric::Cpu, Presentation::History, Rect::new(18, 170, 208, 30), CYAN, FONT_MONO_REG, 8, TextAlign::Left);
+    if let Some(item) = theme.item_mut(cpu_hist) {
+        item.options.history = Some(HistoryStyle {
+            length: 40,
+            autoscale: false,
+            axis_color: None,
+            axis_font_size: 8,
+            line_width: 2,
+        });
+    }
+
+    // Band 2B — GPU Card
+    bordered_card(&mut theme, Rect::new(244, 52, 228, 158), CARD_FILL, 238, CARD_BORDER, 68, 10);
+    accent_line(&mut theme, Rect::new(254, 53, 44, 4), EMERALD, 255, 2);
+    bordered_card(&mut theme, Rect::new(252, 168, 212, 34), INSET_FILL, 230, EMERALD, 42, 6);
+
+    styled_label(&mut theme, "GPU", Rect::new(254, 58, 42, 18), EMERALD, FONT_SANS_BOLD, 12, TextAlign::Left);
+    styled_metric(&mut theme, Metric::GpuFps, Presentation::Value, Rect::new(372, 57, 92, 20), [145, 240, 205], FONT_MONO_BOLD, 11, TextAlign::Right);
+    let gpu_radial = styled_metric(&mut theme, Metric::Gpu, Presentation::Radial, Rect::new(252, 79, 86, 86), EMERALD, FONT_MONO_BOLD, 16, TextAlign::Center);
+    if let Some(item) = theme.item_mut(gpu_radial) {
+        item.options.radial = Some(radial_style);
+    }
+    styled_label(&mut theme, "TEMP", Rect::new(344, 80, 38, 20), TEXT_MUTED, FONT_MONO_REG, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::GpuTemperature, Presentation::Value, Rect::new(386, 80, 78, 20), AMBER, FONT_MONO_BOLD, 12, TextAlign::Right);
+    styled_label(&mut theme, "FAN", Rect::new(344, 101, 38, 20), TEXT_MUTED, FONT_MONO_REG, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::GpuFan, Presentation::Value, Rect::new(386, 101, 78, 20), [220, 232, 248], FONT_MONO_BOLD, 12, TextAlign::Right);
+    styled_label(&mut theme, "VRAM", Rect::new(344, 122, 38, 20), TEXT_MUTED, FONT_MONO_REG, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::GpuMemoryUsed, Presentation::Value, Rect::new(386, 122, 78, 20), TEAL, FONT_MONO_BOLD, 11, TextAlign::Right);
+    styled_bar(&mut theme, Metric::GpuMemoryPercent, Rect::new(340, 144, 132, 20), TEAL, TRACK);
+    let gpu_hist = styled_metric(&mut theme, Metric::Gpu, Presentation::History, Rect::new(254, 170, 208, 30), EMERALD, FONT_MONO_REG, 8, TextAlign::Left);
+    if let Some(item) = theme.item_mut(gpu_hist) {
+        item.options.history = Some(HistoryStyle {
+            length: 40,
+            autoscale: false,
+            axis_color: None,
+            axis_font_size: 8,
+            line_width: 2,
+        });
+    }
+
+    // Band 3A — Memory Card
+    bordered_card(&mut theme, Rect::new(8, 218, 156, 94), CARD_FILL, 238, CARD_BORDER, 68, 10);
+    accent_line(&mut theme, Rect::new(18, 219, 36, 4), VIOLET, 255, 2);
+
+    styled_label(&mut theme, "RAM", Rect::new(16, 224, 34, 20), VIOLET, FONT_SANS_BOLD, 11, TextAlign::Left);
+    styled_metric(&mut theme, Metric::RamUsed, Presentation::Value, Rect::new(54, 224, 102, 20), TEXT_PRIMARY, FONT_MONO_BOLD, 11, TextAlign::Right);
+    styled_bar(&mut theme, Metric::Ram, Rect::new(12, 245, 88, 20), VIOLET, TRACK);
+    styled_metric(&mut theme, Metric::Ram, Presentation::Value, Rect::new(100, 245, 56, 20), [196, 176, 255], FONT_MONO_BOLD, 11, TextAlign::Right);
+    styled_label(&mut theme, "SWAP", Rect::new(16, 267, 42, 20), TEXT_MUTED, FONT_MONO_REG, 9, TextAlign::Left);
+    styled_bar(&mut theme, Metric::SwapPercent, Rect::new(12, 287, 152, 20), [129, 140, 248], TRACK);
+
+    // Band 3B — Storage Card
+    bordered_card(&mut theme, Rect::new(172, 218, 140, 94), CARD_FILL, 238, CARD_BORDER, 68, 10);
+    accent_line(&mut theme, Rect::new(182, 219, 36, 4), GOLD, 255, 2);
+
+    styled_label(&mut theme, "DISK", Rect::new(180, 224, 42, 20), GOLD, FONT_SANS_BOLD, 11, TextAlign::Left);
+    styled_metric(&mut theme, Metric::DiskPercent, Presentation::Value, Rect::new(248, 224, 56, 20), [253, 214, 108], FONT_MONO_BOLD, 11, TextAlign::Right);
+    styled_bar(&mut theme, Metric::DiskPercent, Rect::new(176, 245, 136, 20), GOLD, TRACK);
+    styled_label(&mut theme, "USED", Rect::new(180, 267, 36, 20), TEXT_MUTED, FONT_MONO_REG, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::DiskUsed, Presentation::Value, Rect::new(220, 267, 84, 20), [220, 232, 248], FONT_MONO_BOLD, 10, TextAlign::Right);
+    styled_label(&mut theme, "FREE", Rect::new(180, 287, 36, 20), TEXT_MUTED, FONT_MONO_REG, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::DiskFree, Presentation::Value, Rect::new(220, 287, 84, 20), [168, 218, 200], FONT_MONO_BOLD, 10, TextAlign::Right);
+
+    // Band 3C — Network Card
+    bordered_card(&mut theme, Rect::new(320, 218, 152, 94), CARD_FILL, 238, CARD_BORDER, 68, 10);
+    accent_line(&mut theme, Rect::new(330, 219, 36, 4), SKY, 255, 2);
+    bordered_card(&mut theme, Rect::new(326, 286, 140, 22), INSET_FILL, 230, SKY, 42, 5);
+
+    styled_label(&mut theme, "ETH", Rect::new(328, 224, 42, 20), SKY, FONT_SANS_BOLD, 11, TextAlign::Left);
+    styled_metric(&mut theme, Metric::Ping, Presentation::Value, Rect::new(404, 224, 60, 20), [45, 212, 191], FONT_MONO_BOLD, 10, TextAlign::Right);
+    styled_label(&mut theme, "DL", Rect::new(328, 245, 28, 20), SKY, FONT_MONO_BOLD, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::EthernetDownload, Presentation::Value, Rect::new(360, 245, 104, 20), TEXT_PRIMARY, FONT_MONO_BOLD, 11, TextAlign::Right);
+    styled_label(&mut theme, "UL", Rect::new(328, 266, 28, 20), [244, 114, 182], FONT_MONO_BOLD, 9, TextAlign::Left);
+    styled_metric(&mut theme, Metric::EthernetUpload, Presentation::Value, Rect::new(360, 266, 104, 20), TEXT_PRIMARY, FONT_MONO_BOLD, 11, TextAlign::Right);
+    let net_hist = styled_metric(&mut theme, Metric::EthernetDownload, Presentation::History, Rect::new(328, 287, 136, 20), SKY, FONT_MONO_REG, 8, TextAlign::Left);
+    if let Some(item) = theme.item_mut(net_hist) {
+        item.options.history = Some(HistoryStyle {
+            length: 30,
+            autoscale: true,
+            axis_color: None,
+            axis_font_size: 8,
+            line_width: 2,
+        });
+    }
+
     theme
 }
 
@@ -237,10 +511,12 @@ fn circular_dial() -> Theme {
             angle_start: 135,
             angle_end: 45,
             angle_sep: 0,
+            angle_steps: 10,
             clockwise: true,
             bar_background: Some([36, 52, 78]),
             show_text: true,
             font_color: Some([235, 245, 255]),
+            ..RadialStyle::default()
         });
     }
     place_metric_box(&mut theme, Metric::Time, Presentation::Value, Rect::new(170, 56, 140, 44), [235, 245, 255], false, false);
@@ -304,5 +580,57 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             crate::export::export(&theme, dir.path(), Some(template.id)).unwrap();
         }
+    }
+
+    #[test]
+    fn modern_monitor_landscape_covers_all_subsystems_and_roundtrips() {
+        use crate::theme::Content;
+
+        let theme = modern_monitor_landscape();
+        assert_eq!(theme.profile.size().width, 480);
+        assert_eq!(theme.profile.size().height, 320);
+        assert_eq!(theme.profile.diagonal(), "3.5");
+        assert_eq!(theme.profile.orientation(), "landscape");
+
+        let issues: Vec<_> = crate::export::issues(&theme).map(|i| i.message).collect();
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+
+        for item in &theme.items {
+            match &item.content {
+                Content::Metric(..) => {
+                    assert!(
+                        item.rect.size.width >= 56 && item.rect.size.height >= 20,
+                        "metric {} too small: {:?}",
+                        item.name(),
+                        item.rect.size
+                    );
+                }
+                Content::Label(text) => {
+                    assert!(
+                        item.rect.size.width >= 24 && item.rect.size.height >= 14,
+                        "label {text} too small: {:?}",
+                        item.rect.size
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let exported =
+            crate::export::export(&theme, dir.path(), Some("modern-monitor-35-landscape")).unwrap();
+        let yaml = std::fs::read_to_string(exported.join("theme.yaml")).unwrap();
+        assert!(yaml.contains("  PING:\n    INTERVAL: 1\n    TEXT:"));
+        let swap = yaml
+            .split_once("    SWAP:\n")
+            .unwrap()
+            .1
+            .split_once("    VIRTUAL:\n")
+            .unwrap()
+            .0;
+        assert!(!swap.contains("PERCENT_TEXT"));
+        let restored = crate::export::restore_editable_project(&yaml, &exported).unwrap();
+        assert_eq!(restored.theme.items.len(), theme.items.len());
+        assert_eq!(restored.theme.profile.size(), theme.profile.size());
     }
 }

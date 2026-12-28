@@ -20,10 +20,11 @@ The toolbar uses a collapsible 10-tab ribbon (**File**, **Home**, **View**, **Ar
 
 ### Start fast from a template
 
-Open **File → Templates…** to start from one of 5 ready-made layouts that pass all export checks out of the box:
+Open **File → Templates…** to start from one of 6 ready-made layouts that pass all export checks out of the box:
 
 - **Compact Modern (3.5″ portrait)**: gradient backdrop with rounded cards and clock.
 - **Dark Desk (3.5″ landscape)**: dual 270° gauges for CPU and GPU with RAM/Disk bars.
+- **Full System Monitor (3.5″ landscape)**: Bento dashboard with CPU/GPU gauges, graphs, RAM/Swap, Disk, Ethernet, and clock.
 - **Full Dashboard (5″ landscape)**: history graphs, temperatures, VRAM, network, and clock.
 - **Circular Dial (2.1″ / 2.8″ round)**: centered ring gauge tailored to round displays.
 - **Panoramic Bar (9.2″ landscape)**: wide strip layout fitted inside 1920 × 462 px.
@@ -32,7 +33,7 @@ Open **File → Templates…** to start from one of 5 ready-made layouts that pa
 
 1. Go to **View → Screen** to choose a [screen size and orientation](Screens-EN). The header shows the active resolution in pixels.
 2. Drop a PNG or JPEG onto the canvas, or click **Background** in **Home** or **Essentials** to open an image. Under **View → Backdrop**, choose a **Solid**, **Linear gradient** (with angle), or **Radial gradient** backdrop fill, and adjust **Dim (%)** or **Blur (px)** to improve foreground readability.
-3. Click a block tile to insert it at the center of the canvas, or drag it onto the canvas. **Essentials** contains the most common metrics, **Text**, and **Add image** (PNG, JPEG, and SVG layers); use **CPU and GPU**, **Memory and disk**, **Network**, and **Date and time** for all **30 built-in metrics** and **Custom sensor** (`CUSTOM`). See [Metrics and options](Metrics-EN) for the complete reference.
+3. Click a block tile to insert it at the center of the canvas, or drag it onto the canvas. **Essentials** contains the most common metrics, **Text**, and **Add image** (PNG, JPEG, and SVG layers); use **CPU and GPU**, **Memory and disk**, **Network**, and **Date and time** for all **42 built-in metrics** and **Custom sensor** (`CUSTOM`). See [Metrics and options](Metrics-EN) for the complete reference.
 4. Use the **Draw** tab to insert vector **Shapes** (**Square**, **Circle**, **Line**) with **Filled**, **Thickness (px)** (1–64 px), **Opacity (%)**, **Radius (px)** (rounded corners), 12 color swatches, or a custom RGB color, plus **Add image** layers.
 5. Select a block (or several blocks at once for batch editing) to customize it in **Block settings** on the right:
    - **Label text**: edit text inline and click **Apply** (you can also drop a UTF-8 `.txt` file onto the canvas to create a label, or onto an existing label to replace its text).
@@ -43,7 +44,6 @@ Open **File → Templates…** to start from one of 5 ready-made layouts that pa
    - **Color**, **Background palette**, and **Eyedropper**: choose any RGB color, click one of up to 5 dominant colors extracted automatically from the background image, or activate the eyedropper to pick a color directly from the canvas (**Esc** cancels).
    - **Show block background** and **Show metric label**: toggle visibility where supported.
    - **Advanced options**: expand this section for per-block options (unit visibility, interval, min/max range, bar outline and track color, clock format, radial angles/thickness/direction, history points/autoscale/axes, and more — see [Metrics and options](Metrics-EN)).
-6. Alternatively, expand **Drag styles and colors** under **Block settings** to drag style tiles or preset color swatches directly onto a block.
 
 ![Block settings panel for a selected metric block](images/guide-block-settings.png)
 

@@ -25,8 +25,8 @@ use crate::theme::{
     DEFAULT_BACKDROP_COLOR, DEFAULT_SHAPE_LINE_WIDTH, Edge, Element, GeometryField, GridSettings,
     Guides, HistoryStyle, Item, Layer, LayerDrop, MAX_BLUR_RADIUS, MAX_CORNER_RADIUS,
     MAX_DIM_OPACITY, MAX_SHAPE_LINE_WIDTH, Metric, ObjectOperation, Point, Presentation, Profile,
-    RadialStyle, Rect, ScreenFormat, Shape, ShapeStyle, Size, TextAlign, Theme, VerticalAlign,
-    radial_text_rect,
+    RadialDecoration, RadialStyle, Rect, ScreenFormat, Shape, ShapeStyle, Size, TextAlign, Theme,
+    VerticalAlign, radial_text_rect,
 };
 use crate::theme_import;
 
@@ -52,7 +52,6 @@ enum Tile {
     CustomMetric,
     Label,
     Shape(Shape),
-    Presentation(Presentation),
     Color(Color),
     Layer(Layer),
 }
@@ -1383,11 +1382,6 @@ impl Editor {
                 theme.apply_color(selected, color)?;
                 Ok(selected)
             }
-            Tile::Presentation(presentation) => {
-                let selected = theme.element_at(point).ok_or(tr!(DropStyleOnMetric))?;
-                theme.apply_presentation(selected, presentation)?;
-                Ok(selected)
-            }
             Tile::Layer(_) => Err(tr!(DropLayerInList).to_owned()),
         })?;
         Ok(Some(placed))
@@ -1529,6 +1523,8 @@ struct BlockControls {
     show_metric_label: gtk::CheckButton,
     advanced: gtk::Expander,
     show_unit: gtk::CheckButton,
+    min_size_row: gtk::Box,
+    min_size: gtk::SpinButton,
     interval_row: gtk::Box,
     interval: gtk::SpinButton,
     range_row: gtk::Box,
@@ -1543,6 +1539,7 @@ struct BlockControls {
     format_entry: gtk::Entry,
     bar_box: gtk::Box,
     bar_outline: gtk::CheckButton,
+    bar_reverse: gtk::CheckButton,
     bar_track_color: gtk::ColorButton,
     radial_box: gtk::Box,
     radial_preset_360: gtk::Button,
@@ -1551,8 +1548,14 @@ struct BlockControls {
     radial_start: gtk::SpinButton,
     radial_end: gtk::SpinButton,
     radial_width: gtk::SpinButton,
+    radial_angle_steps: gtk::SpinButton,
+    radial_angle_sep: gtk::SpinButton,
     radial_clockwise: gtk::CheckButton,
+    radial_rounded_caps: gtk::CheckButton,
     radial_show_text: gtk::CheckButton,
+    radial_text_offset_x: gtk::SpinButton,
+    radial_text_offset_y: gtk::SpinButton,
+    radial_custom_bbox: gtk::Entry,
     radial_font_color: gtk::ColorButton,
     radial_track_visible: gtk::CheckButton,
     radial_track_color: gtk::ColorButton,
@@ -1705,8 +1708,12 @@ impl BlockControls {
         advanced_body.set_margin_top(4);
         let show_unit = gtk::CheckButton::with_label(tr!(ShowUnit));
         advanced_body.append(&show_unit);
-        let interval = gtk::SpinButton::with_range(1.0, 60.0, 1.0);
-        interval.set_width_chars(3);
+        let min_size = gtk::SpinButton::with_range(0.0, 64.0, 1.0);
+        min_size.set_width_chars(3);
+        let min_size_row = Self::field_row(tr!(MinTextSize), &min_size);
+        advanced_body.append(&min_size_row);
+        let interval = gtk::SpinButton::with_range(1.0, 3600.0, 1.0);
+        interval.set_width_chars(4);
         let interval_row = Self::field_row(tr!(IntervalSeconds), &interval);
         advanced_body.append(&interval_row);
         let range_min = gtk::SpinButton::with_range(-1_000_000.0, 1_000_000.0, 1.0);
@@ -1741,8 +1748,10 @@ impl BlockControls {
 
         let bar_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
         let bar_outline = gtk::CheckButton::with_label(tr!(BarOutline));
+        let bar_reverse = gtk::CheckButton::with_label(tr!(ReverseDirection));
         let bar_track_color = gtk::ColorButton::builder().title(tr!(TrackColor)).use_alpha(false).build();
         bar_box.append(&bar_outline);
+        bar_box.append(&bar_reverse);
         bar_box.append(&Self::field_row(tr!(TrackColor), &bar_track_color));
         advanced_body.append(&bar_box);
 
@@ -1763,16 +1772,37 @@ impl BlockControls {
         radial_end.set_width_chars(3);
         let radial_width = gtk::SpinButton::with_range(1.0, 64.0, 1.0);
         radial_width.set_width_chars(3);
+        let radial_angle_steps = gtk::SpinButton::with_range(1.0, 120.0, 1.0);
+        radial_angle_steps.set_width_chars(3);
+        let radial_angle_sep = gtk::SpinButton::with_range(0.0, 90.0, 1.0);
+        radial_angle_sep.set_width_chars(3);
         let radial_clockwise = gtk::CheckButton::with_label(tr!(RadialClockwise));
+        let radial_rounded_caps = gtk::CheckButton::with_label(tr!(RadialRoundedCaps));
         let radial_show_text = gtk::CheckButton::with_label(tr!(RadialShowText));
+        let radial_text_offset_x = gtk::SpinButton::with_range(-200.0, 200.0, 1.0);
+        radial_text_offset_x.set_width_chars(3);
+        let radial_text_offset_y = gtk::SpinButton::with_range(-200.0, 200.0, 1.0);
+        radial_text_offset_y.set_width_chars(3);
+        let radial_custom_bbox = gtk::Entry::builder()
+            .hexpand(true)
+            .max_length(40)
+            .width_chars(10)
+            .placeholder_text("x1, y1, x2, y2")
+            .build();
         let radial_font_color = gtk::ColorButton::builder().title(tr!(BlockColor)).use_alpha(false).build();
         let radial_track_visible = gtk::CheckButton::with_label(tr!(RadialTrackVisible));
         let radial_track_color = gtk::ColorButton::builder().title(tr!(TrackColor)).use_alpha(false).build();
         radial_box.append(&Self::field_row(tr!(RadialStartAngle), &radial_start));
         radial_box.append(&Self::field_row(tr!(RadialEndAngle), &radial_end));
         radial_box.append(&Self::field_row(tr!(RadialThickness), &radial_width));
+        radial_box.append(&Self::field_row(tr!(RadialAngleSteps), &radial_angle_steps));
+        radial_box.append(&Self::field_row(tr!(RadialAngleSep), &radial_angle_sep));
         radial_box.append(&radial_clockwise);
+        radial_box.append(&radial_rounded_caps);
         radial_box.append(&radial_show_text);
+        radial_box.append(&Self::field_row(tr!(RadialTextOffsetX), &radial_text_offset_x));
+        radial_box.append(&Self::field_row(tr!(RadialTextOffsetY), &radial_text_offset_y));
+        radial_box.append(&Self::field_row(tr!(RadialCustomBbox), &radial_custom_bbox));
         radial_box.append(&Self::field_row(tr!(BlockColor), &radial_font_color));
         radial_box.append(&radial_track_visible);
         radial_box.append(&Self::field_row(tr!(TrackColor), &radial_track_color));
@@ -1839,6 +1869,8 @@ impl BlockControls {
             show_metric_label,
             advanced,
             show_unit,
+            min_size_row,
+            min_size,
             interval_row,
             interval,
             range_row,
@@ -1853,6 +1885,7 @@ impl BlockControls {
             format_entry,
             bar_box,
             bar_outline,
+            bar_reverse,
             bar_track_color,
             radial_box,
             radial_preset_360,
@@ -1861,8 +1894,14 @@ impl BlockControls {
             radial_start,
             radial_end,
             radial_width,
+            radial_angle_steps,
+            radial_angle_sep,
             radial_clockwise,
+            radial_rounded_caps,
             radial_show_text,
+            radial_text_offset_x,
+            radial_text_offset_y,
+            radial_custom_bbox,
             radial_font_color,
             radial_track_visible,
             radial_track_color,
@@ -2119,9 +2158,21 @@ impl BlockControls {
             }
         });
         let edit = Rc::downgrade(editor);
+        self.min_size.connect_value_changed(move |spin| {
+            if let Some(editor) = edit.upgrade() {
+                let val = spin.value_as_int().clamp(0, 64);
+                editor.edit_blocks(|theme, element| {
+                    if let Some(item) = theme.item_mut(element) {
+                        item.options.min_size = (val > 0).then_some(val);
+                    }
+                    Ok(())
+                });
+            }
+        });
+        let edit = Rc::downgrade(editor);
         self.interval.connect_value_changed(move |spin| {
             if let Some(editor) = edit.upgrade() {
-                let val = spin.value_as_int().clamp(1, 60);
+                let val = spin.value_as_int().clamp(1, 3600);
                 editor.edit_blocks(|theme, element| {
                     if let Some(item) = theme.item_mut(element) {
                         item.options.interval = Some(val);
@@ -2208,6 +2259,18 @@ impl BlockControls {
             }
         });
         let edit = Rc::downgrade(editor);
+        self.bar_reverse.connect_toggled(move |btn| {
+            if let Some(editor) = edit.upgrade() {
+                let active = btn.is_active();
+                editor.edit_blocks(|theme, element| {
+                    if let Some(item) = theme.item_mut(element) {
+                        item.options.reverse_direction = Some(active);
+                    }
+                    Ok(())
+                });
+            }
+        });
+        let edit = Rc::downgrade(editor);
         self.bar_track_color.connect_color_set(move |btn| {
             if let Some(editor) = edit.upgrade() {
                 let c = rgba_to_color(&btn.rgba());
@@ -2246,8 +2309,21 @@ impl BlockControls {
             let start = b.radial_start.value_as_int().clamp(0, 360);
             let end = b.radial_end.value_as_int().clamp(0, 360);
             let width = b.radial_width.value_as_int().clamp(1, 64);
+            let angle_steps = b.radial_angle_steps.value_as_int().clamp(1, 120);
+            let angle_sep = b.radial_angle_sep.value_as_int().clamp(0, 90);
             let clockwise = b.radial_clockwise.is_active();
+            let bar_decoration = if b.radial_rounded_caps.is_active() {
+                RadialDecoration::Ellipse
+            } else {
+                RadialDecoration::None
+            };
             let show_text = b.radial_show_text.is_active();
+            let text_offset = [
+                b.radial_text_offset_x.value_as_int().clamp(-200, 200),
+                b.radial_text_offset_y.value_as_int().clamp(-200, 200),
+            ];
+            let bbox_raw = b.radial_custom_bbox.text();
+            let custom_bbox = parse_custom_bbox(bbox_raw.as_str());
             let font_color = rgba_to_color(&b.radial_font_color.rgba());
             let bar_background = b
                 .radial_track_visible
@@ -2257,21 +2333,38 @@ impl BlockControls {
                 if let Some(item) = theme.item_mut(element)
                     && item.is_presentation(Presentation::Radial)
                 {
+                    let existing = item.radial_style();
                     item.options.radial = Some(RadialStyle {
                         width: Some(width),
                         angle_start: start,
                         angle_end: end,
-                        angle_sep: 0,
+                        angle_sep,
+                        angle_steps,
                         clockwise,
                         bar_background,
                         show_text,
                         font_color: Some(font_color),
+                        custom_bbox: if bbox_raw.trim().is_empty() {
+                            None
+                        } else {
+                            custom_bbox.or(existing.custom_bbox)
+                        },
+                        text_offset,
+                        bar_decoration,
                     });
                 }
                 Ok(())
             });
         };
-        for spin in [&self.radial_start, &self.radial_end, &self.radial_width] {
+        for spin in [
+            &self.radial_start,
+            &self.radial_end,
+            &self.radial_width,
+            &self.radial_angle_steps,
+            &self.radial_angle_sep,
+            &self.radial_text_offset_x,
+            &self.radial_text_offset_y,
+        ] {
             let edit = Rc::downgrade(editor);
             spin.connect_value_changed(move |_| {
                 if let Some(editor) = edit.upgrade() {
@@ -2281,6 +2374,7 @@ impl BlockControls {
         }
         for check in [
             &self.radial_clockwise,
+            &self.radial_rounded_caps,
             &self.radial_show_text,
             &self.radial_track_visible,
         ] {
@@ -2291,6 +2385,12 @@ impl BlockControls {
                 }
             });
         }
+        let edit = Rc::downgrade(editor);
+        self.radial_custom_bbox.connect_activate(move |_| {
+            if let Some(editor) = edit.upgrade() {
+                apply_radial(&editor);
+            }
+        });
         for color_btn in [&self.radial_font_color, &self.radial_track_color] {
             let edit = Rc::downgrade(editor);
             color_btn.connect_color_set(move |_| {
@@ -2506,12 +2606,14 @@ impl BlockControls {
             None => {}
         }
         let has_metric = items.iter().any(|i| i.is_metric());
+        let has_value = items.iter().any(|i| i.is_presentation(Presentation::Value));
         let has_bar = items.iter().any(|i| i.is_presentation(Presentation::Bar));
         let has_radial = items.iter().any(|i| i.is_presentation(Presentation::Radial));
         let has_history = items.iter().any(|i| i.is_presentation(Presentation::History));
         let has_clock = items.iter().any(|i| i.is_clock_or_date());
         self.advanced.set_visible(has_metric);
         self.show_unit.set_visible(has_metric);
+        self.min_size_row.set_visible(has_value);
         self.interval_row.set_visible(has_metric);
         self.range_row.set_visible(has_bar || has_radial || has_history);
         self.metric_label_row
@@ -2570,8 +2672,15 @@ impl BlockControls {
             self.color.set_rgba(&color_to_rgba(item.color));
 
             self.show_unit.set_active(item.show_unit());
-            self.interval
-                .set_value(f64::from(item.interval().unwrap_or(1).clamp(1, 60)));
+            self.min_size
+                .set_value(f64::from(item.min_size().unwrap_or(0).clamp(0, 64)));
+            let default_interval = match item.content {
+                Content::Metric(m, _) => m.default_interval(),
+                _ => 1,
+            };
+            self.interval.set_value(f64::from(
+                item.interval().unwrap_or(default_interval).clamp(1, 3600),
+            ));
             if let Content::Metric(m, _) = item.content {
                 let (min, max) = item.range(m);
                 self.range_min.set_value(min);
@@ -2587,6 +2696,7 @@ impl BlockControls {
             ));
             self.format_entry.set_text(item.format().unwrap_or(""));
             self.bar_outline.set_active(item.bar_outline());
+            self.bar_reverse.set_active(item.reverse_direction());
             self.bar_track_color
                 .set_rgba(&color_to_rgba(item.bar_track_color()));
             let radial = item.radial_style();
@@ -2594,8 +2704,26 @@ impl BlockControls {
             self.radial_end.set_value(f64::from(radial.angle_end));
             self.radial_width
                 .set_value(f64::from(radial.width.unwrap_or(8).clamp(1, 64)));
+            self.radial_angle_steps
+                .set_value(f64::from(radial.angle_steps.clamp(1, 120)));
+            self.radial_angle_sep
+                .set_value(f64::from(radial.angle_sep.clamp(0, 90)));
             self.radial_clockwise.set_active(radial.clockwise);
+            self.radial_rounded_caps
+                .set_active(radial.bar_decoration == RadialDecoration::Ellipse);
             self.radial_show_text.set_active(radial.show_text);
+            self.radial_text_offset_x
+                .set_value(f64::from(radial.text_offset[0].clamp(-200, 200)));
+            self.radial_text_offset_y
+                .set_value(f64::from(radial.text_offset[1].clamp(-200, 200)));
+            let bbox_text = radial
+                .custom_bbox
+                .map_or_else(String::new, |[x1, y1, x2, y2]| {
+                    format!("{x1}, {y1}, {x2}, {y2}")
+                });
+            if self.radial_custom_bbox.text().as_str() != bbox_text {
+                self.radial_custom_bbox.set_text(&bbox_text);
+            }
             self.radial_font_color
                 .set_rgba(&color_to_rgba(radial.font_color.unwrap_or(item.color)));
             self.radial_track_visible
@@ -3133,6 +3261,7 @@ pub fn build(app: &gtk::Application, preferences: Preferences, initial_path: Opt
             ribbon::group(tr!(RibbonZoom), &zoom_controls(&editor, &zoom_level)),
             ribbon::group(tr!(Canvas), &outlines_button),
             ribbon::group(tr!(BackdropStyle), &backdrop_menu_button(&editor)),
+            ribbon::group(tr!(ThemeMetadata), &theme_metadata_menu_button(&editor)),
             ribbon::group(tr!(RibbonGrid), &grid_group),
             ribbon::group(tr!(SimulatedPreview), &view_preview),
         ],
@@ -3335,6 +3464,102 @@ enum UnsavedPrompt {
     Switch,
 }
 
+pub(super) fn create_modal_window(
+    window: &gtk::ApplicationWindow,
+    title: &str,
+    width: i32,
+    resizable: bool,
+    card_layout: bool,
+) -> gtk::Window {
+    let dialog = gtk::Window::builder()
+        .title(title)
+        .transient_for(window)
+        .modal(true)
+        .default_width(width)
+        .resizable(resizable)
+        .destroy_with_parent(true)
+        .build();
+    dialog.add_css_class("editor");
+    dialog.add_css_class("modal-window");
+    if card_layout {
+        dialog.add_css_class("modal-cards");
+    }
+    let empty_titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    empty_titlebar.add_css_class("modal-hidden-titlebar");
+    dialog.set_titlebar(Some(&empty_titlebar));
+
+    let keys = gtk::EventControllerKey::new();
+    let dlg = dialog.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gdk::Key::Escape {
+            if let Some(dialog) = dlg.upgrade() {
+                dialog.close();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    dialog.add_controller(keys);
+    dialog
+}
+
+pub(super) fn modal_close_button(dialog: &gtk::Window) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("modal-close");
+    button.set_focus_on_click(false);
+    button.set_valign(gtk::Align::Start);
+    button.set_tooltip_text(Some(tr!(Close)));
+    button.set_child(Some(&icon(Icon::Close, 14)));
+    let dlg = dialog.downgrade();
+    button.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
+        }
+    });
+    button
+}
+
+fn modal_badge(glyph: Icon, warning: bool) -> gtk::Box {
+    let badge = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    badge.set_halign(gtk::Align::Center);
+    badge.set_valign(gtk::Align::Start);
+    badge.add_css_class("modal-badge");
+    badge.add_css_class(if warning {
+        "modal-badge-warning"
+    } else {
+        "modal-badge-accent"
+    });
+    let mark = icon(glyph, 19);
+    mark.set_halign(gtk::Align::Center);
+    mark.set_valign(gtk::Align::Center);
+    mark.set_hexpand(true);
+    mark.set_vexpand(true);
+    badge.append(&mark);
+    badge
+}
+
+pub(super) fn modal_button(text: &str, variant: Option<&str>) -> gtk::Button {
+    let button = gtk::Button::with_label(text);
+    button.add_css_class("project-control");
+    if let Some(class) = variant {
+        button.add_css_class(class);
+    }
+    button.set_focus_on_click(false);
+    button
+}
+
+pub(super) fn modal_footer() -> gtk::Box {
+    let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    footer.add_css_class("modal-footer");
+    footer
+}
+
+fn modal_spacer() -> gtk::Box {
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    spacer
+}
+
 fn confirm_unsaved_changes(
     window: &gtk::ApplicationWindow,
     editor: &Rc<Editor>,
@@ -3350,43 +3575,80 @@ fn confirm_unsaved_changes(
         UnsavedPrompt::Close => (tr!(UnsavedCloseQuestion), tr!(CloseWithoutSaving)),
         UnsavedPrompt::Switch => (tr!(UnsavedSwitchQuestion), tr!(ContinueWithoutSaving)),
     };
-    let dialog = gtk::MessageDialog::builder()
-        .transient_for(window)
-        .modal(true)
-        .message_type(gtk::MessageType::Warning)
-        .text(tr!(UnsavedChangesTitle))
-        .secondary_text(question)
-        .build();
-    dialog
-        .add_button(discard_label, gtk::ResponseType::Reject)
-        .add_css_class("destructive-action");
-    dialog.add_button(tr!(Cancel), gtk::ResponseType::Cancel);
-    dialog
-        .add_button(tr!(SaveProject), gtk::ResponseType::Accept)
-        .add_css_class("suggested-action");
-    dialog.set_default_response(gtk::ResponseType::Accept);
+    let dialog = create_modal_window(window, tr!(UnsavedChangesTitle), 440, false, false);
 
-    let editor = Rc::clone(editor);
-    let on_proceed = Cell::new(Some(on_proceed));
-    dialog.connect_response(move |dialog, response| {
-        dialog.close();
-        match response {
-            gtk::ResponseType::Reject => {
-                if let Some(proceed) = on_proceed.take() {
-                    proceed();
-                }
-            }
-            gtk::ResponseType::Accept => {
-                if editor.save_now()
-                    && let Some(proceed) = on_proceed.take()
-                {
-                    proceed();
-                }
-            }
-            _ => {}
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    body.add_css_class("modal-body");
+    body.append(&modal_badge(Icon::Warning, true));
+
+    let text_col = gtk::Box::new(gtk::Orientation::Vertical, 5);
+    text_col.set_hexpand(true);
+    let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let title = label(tr!(UnsavedChangesTitle), "modal-title");
+    title.set_xalign(0.0);
+    title.set_hexpand(true);
+    title_row.append(&title);
+    title_row.append(&modal_close_button(&dialog));
+    text_col.append(&title_row);
+
+    let message = wrapping_label(question, "secondary");
+    message.set_max_width_chars(40);
+    message.set_xalign(0.0);
+    text_col.append(&message);
+    body.append(&text_col);
+
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&body));
+    root.append(&handle);
+
+    let footer = modal_footer();
+    let discard_btn = modal_button(discard_label, Some("danger-action"));
+    let cancel_btn = modal_button(tr!(Cancel), None);
+    let save_btn = modal_button(tr!(SaveProject), Some("export-target"));
+    save_btn.set_receives_default(true);
+    footer.append(&discard_btn);
+    footer.append(&modal_spacer());
+    footer.append(&cancel_btn);
+    footer.append(&save_btn);
+    root.append(&footer);
+
+    dialog.set_child(Some(&root));
+    dialog.set_default_widget(Some(&save_btn));
+
+    let on_proceed = Rc::new(Cell::new(Some(on_proceed)));
+    let dlg = dialog.downgrade();
+    let proceed = Rc::clone(&on_proceed);
+    discard_btn.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
+        }
+        if let Some(action) = proceed.take() {
+            action();
         }
     });
+    let dlg = dialog.downgrade();
+    cancel_btn.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
+        }
+    });
+    let dlg = dialog.downgrade();
+    let editor = Rc::clone(editor);
+    save_btn.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
+        }
+        if editor.save_now()
+            && let Some(action) = on_proceed.take()
+        {
+            action();
+        }
+    });
+
     dialog.present();
+    save_btn.grab_focus();
 }
 
 fn connect_project_actions(
@@ -3627,19 +3889,23 @@ fn orientation_menu() -> gtk::DropDown {
 }
 
 fn show_rename_project(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
-    let dialog = gtk::Dialog::builder()
-        .title(tr!(RenameProjectTitle))
-        .transient_for(window)
-        .modal(true)
-        .default_width(380)
-        .resizable(false)
-        .build();
-    dialog.add_css_class("editor");
-    dialog.add_button(tr!(Cancel), gtk::ResponseType::Cancel);
-    dialog
-        .add_button(tr!(RenameProject), gtk::ResponseType::Accept)
-        .add_css_class("suggested-action");
-    dialog.set_default_response(gtk::ResponseType::Accept);
+    let dialog = create_modal_window(window, tr!(RenameProjectTitle), 400, false, false);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    body.add_css_class("modal-body");
+
+    let header_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    header_row.append(&modal_badge(Icon::Edit, false));
+    let title = label(tr!(RenameProjectTitle), "modal-title");
+    title.set_xalign(0.0);
+    title.set_valign(gtk::Align::Center);
+    title.set_hexpand(true);
+    header_row.append(&title);
+    header_row.append(&modal_close_button(&dialog));
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&header_row));
+    body.append(&handle);
 
     let current_name = editor.project.borrow().name().unwrap_or_default();
     let entry = gtk::Entry::builder()
@@ -3647,60 +3913,76 @@ fn show_rename_project(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
         .activates_default(true)
         .max_length(100)
         .build();
-    let caption = label(tr!(ProjectNameLabel), "section-title");
+    let field_col = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let caption = label(tr!(ProjectNameLabel), "secondary");
     caption.set_xalign(0.0);
     caption.set_mnemonic_widget(Some(&entry));
     let status = wrapping_label("", "status-error");
     status.set_visible(false);
+    field_col.append(&caption);
+    field_col.append(&entry);
+    field_col.append(&status);
+    body.append(&field_col);
+    root.append(&body);
 
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .margin_top(18)
-        .margin_bottom(12)
-        .margin_start(20)
-        .margin_end(20)
-        .build();
-    content.append(&caption);
-    content.append(&entry);
-    content.append(&status);
-    dialog.content_area().append(&content);
+    let footer = modal_footer();
+    let cancel_btn = modal_button(tr!(Cancel), None);
+    let rename_btn = modal_button(tr!(RenameProject), Some("export-target"));
+    rename_btn.set_receives_default(true);
+    footer.append(&modal_spacer());
+    footer.append(&cancel_btn);
+    footer.append(&rename_btn);
+    root.append(&footer);
 
+    dialog.set_child(Some(&root));
+    dialog.set_default_widget(Some(&rename_btn));
+
+    let dlg = dialog.downgrade();
+    cancel_btn.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
+        }
+    });
+    let dlg = dialog.downgrade();
     let edit = Rc::clone(editor);
-    let entry_focus = entry.clone();
-    dialog.connect_response(move |dialog, response| {
-        if response == gtk::ResponseType::Accept {
-            match edit.rename_project(&entry.text()) {
-                Ok(name) => edit.message(&tr!(ProjectRenamed, name = name), false),
-                Err(error) => {
-                    status.set_label(&error);
-                    status.set_visible(true);
-                    return;
+    let input = entry.clone();
+    rename_btn.connect_clicked(move |_| {
+        match edit.rename_project(&input.text()) {
+            Ok(name) => {
+                edit.message(&tr!(ProjectRenamed, name = name), false);
+                if let Some(dialog) = dlg.upgrade() {
+                    dialog.close();
                 }
             }
+            Err(error) => {
+                status.set_label(&error);
+                status.set_visible(true);
+            }
         }
-        dialog.close();
     });
+
     dialog.present();
-    entry_focus.grab_focus();
-    entry_focus.select_region(0, -1);
+    entry.grab_focus();
+    entry.select_region(0, -1);
 }
 
 fn show_settings(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
     let defaults = editor.preferences.borrow().clone();
-    let dialog = gtk::Dialog::builder()
-        .title(tr!(Settings))
-        .transient_for(window)
-        .modal(true)
-        .default_width(460)
-        .resizable(false)
-        .build();
-    dialog.add_css_class("editor");
-    dialog.add_button(tr!(Cancel), gtk::ResponseType::Cancel);
-    dialog
-        .add_button(tr!(SaveSettings), gtk::ResponseType::Accept)
-        .add_css_class("suggested-action");
-    dialog.set_default_response(gtk::ResponseType::Accept);
+    let dialog = create_modal_window(window, tr!(Settings), 480, false, true);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    header.add_css_class("modal-header");
+    header.append(&modal_badge(Icon::Settings, false));
+    let title = label(tr!(Settings), "modal-title");
+    title.set_xalign(0.0);
+    title.set_valign(gtk::Align::Center);
+    title.set_hexpand(true);
+    header.append(&title);
+    header.append(&modal_close_button(&dialog));
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&header));
+    root.append(&handle);
 
     let language = gtk::DropDown::from_strings(&LanguageChoice::ALL.map(LanguageChoice::label));
     language.set_selected(defaults.language as u32);
@@ -3919,45 +4201,64 @@ fn show_settings(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
     let status = wrapping_label("", "status-error");
     status.set_visible(false);
     content.append(&status);
-    dialog.content_area().append(&content);
+    root.append(&content);
 
-    let editor = editor.clone();
-    dialog.connect_response(move |dialog, response| {
-        if response == gtk::ResponseType::Accept {
-            let rgba = color.rgba();
-            let chosen_color = [rgba.red(), rgba.green(), rgba.blue()]
-                .map(|channel| (channel * 255.0).round() as u8);
-            let preferences = Preferences {
-                language: LanguageChoice::ALL
-                    .get(language.selected() as usize)
-                    .copied()
-                    .unwrap_or(defaults.language),
-                palette: Palette::ALL
-                    .get(palette.selected() as usize)
-                    .copied()
-                    .unwrap_or(defaults.palette),
-                profile: Profile::new(
-                    ScreenFormat::all()
-                        .nth(screen.selected() as usize)
-                        .unwrap_or(defaults.profile.screen()),
-                    orientation.selected() == 1,
-                ),
-                font: theme::FONTS
-                    .get(font.selected() as usize)
-                    .map_or(defaults.font, |choice| choice.path),
-                font_size: font_size.value_as_int().clamp(1, 128),
-                color: chosen_color,
-                grid: editor.preferences.borrow().grid,
-                turing_python_path: python_path.borrow().clone(),
-                recent_projects: editor.preferences.borrow().recent_projects.clone(),
-            };
-            if let Err(error) = editor.save_preferences(preferences) {
-                status.set_label(&tr!(SettingsSaveError, error = error));
-                status.set_visible(true);
-                return;
-            }
+    let footer = modal_footer();
+    let cancel_btn = modal_button(tr!(Cancel), None);
+    let save_btn = modal_button(tr!(SaveSettings), Some("export-target"));
+    save_btn.set_receives_default(true);
+    footer.append(&modal_spacer());
+    footer.append(&cancel_btn);
+    footer.append(&save_btn);
+    root.append(&footer);
+
+    dialog.set_child(Some(&root));
+    dialog.set_default_widget(Some(&save_btn));
+
+    let dlg = dialog.downgrade();
+    cancel_btn.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
         }
-        dialog.close();
+    });
+    let dlg = dialog.downgrade();
+    let editor = editor.clone();
+    save_btn.connect_clicked(move |_| {
+        let rgba = color.rgba();
+        let chosen_color = [rgba.red(), rgba.green(), rgba.blue()]
+            .map(|channel| (channel * 255.0).round() as u8);
+        let preferences = Preferences {
+            language: LanguageChoice::ALL
+                .get(language.selected() as usize)
+                .copied()
+                .unwrap_or(defaults.language),
+            palette: Palette::ALL
+                .get(palette.selected() as usize)
+                .copied()
+                .unwrap_or(defaults.palette),
+            profile: Profile::new(
+                ScreenFormat::all()
+                    .nth(screen.selected() as usize)
+                    .unwrap_or(defaults.profile.screen()),
+                orientation.selected() == 1,
+            ),
+            font: theme::FONTS
+                .get(font.selected() as usize)
+                .map_or(defaults.font, |choice| choice.path),
+            font_size: font_size.value_as_int().clamp(1, 128),
+            color: chosen_color,
+            grid: editor.preferences.borrow().grid,
+            turing_python_path: python_path.borrow().clone(),
+            recent_projects: editor.preferences.borrow().recent_projects.clone(),
+        };
+        if let Err(error) = editor.save_preferences(preferences) {
+            status.set_label(&tr!(SettingsSaveError, error = error));
+            status.set_visible(true);
+            return;
+        }
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
+        }
     });
     dialog.present();
 }
@@ -4032,7 +4333,7 @@ fn build_inspector(
     aspect_lock: &gtk::ToggleButton,
 ) -> gtk::Box {
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 9);
-    panel.set_width_request(224);
+    panel.set_width_request(240);
     panel.set_hexpand(false);
     panel.add_css_class("inspector");
     let layer_panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -4041,6 +4342,7 @@ fn build_inspector(
         .hscrollbar_policy(gtk::PolicyType::Never)
         .min_content_height(60)
         .vexpand(true)
+        .overlay_scrolling(false)
         .child(editor.layers.widget())
         .build();
     layer_panel.append(&scroll);
@@ -4069,44 +4371,6 @@ fn build_inspector(
 
     let properties = gtk::Box::new(gtk::Orientation::Vertical, 9);
     properties.append(&editor.blocks.panel);
-
-    let drag_styles = gtk::Expander::new(Some(tr!(DragAppearance)));
-    let swatches = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    swatches.set_margin_top(6);
-    drag_styles.set_child(Some(&swatches));
-
-    let formats = gtk::Grid::builder()
-        .row_spacing(5)
-        .column_spacing(5)
-        .column_homogeneous(true)
-        .build();
-    for (index, presentation) in Presentation::ALL.into_iter().enumerate() {
-        let tile = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        tile.add_css_class("format-tile");
-        tile.append(&format_icon(presentation));
-        tile.append(&centered_label(presentation.label()));
-        tile.set_tooltip_text(Some(tr!(DropMetricStyle)));
-        make_draggable(&tile, Tile::Presentation(presentation));
-        formats.attach(&tile, (index % 2) as i32, (index / 2) as i32, 1, 1);
-    }
-    swatches.append(&formats);
-    let colors = gtk::Box::new(gtk::Orientation::Horizontal, 7);
-    for (class, name, color) in [
-        ("ice", tr!(White), [230, 242, 255]),
-        ("blue", tr!(Blue), [142, 175, 255]),
-        ("mint", tr!(Mint), [119, 227, 189]),
-        ("gold", tr!(Gold), [255, 202, 123]),
-        ("rose", tr!(Pink), [255, 157, 179]),
-    ] {
-        let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        swatch.add_css_class("swatch");
-        swatch.add_css_class(class);
-        swatch.set_tooltip_text(Some(name));
-        make_draggable(&swatch, Tile::Color(color));
-        colors.append(&swatch);
-    }
-    swatches.append(&colors);
-    properties.append(&drag_styles);
 
     properties.append(&section_heading(Icon::Geometry, tr!(Geometry)));
     let bounds = gtk::Grid::builder()
@@ -4142,6 +4406,7 @@ fn build_inspector(
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .min_content_height(150)
+        .overlay_scrolling(false)
         .child(&properties)
         .build();
     let split = gtk::Paned::builder()
@@ -4960,81 +5225,32 @@ fn pick(
 fn metric_appearance(metric: Metric) -> (Icon, &'static str) {
     use Metric::*;
     match metric {
-        Cpu => (Icon::Cpu, "tone-cpu"),
+        Cpu | CpuLoad1 | CpuLoad5 | CpuLoad15 => (Icon::Cpu, "tone-cpu"),
         CpuFrequency => (Icon::CpuFrequency, "tone-cpu"),
         Gpu => (Icon::Gpu, "tone-gpu"),
-        GpuMemoryUsed | GpuMemoryPercent => (Icon::GpuMemory, "tone-gpu"),
-        GpuFps => (Icon::CpuFrequency, "tone-gpu"),
-        CpuTemperature | GpuTemperature => (Icon::Temperature, "tone-temperature"),
+        GpuMemoryUsed | GpuMemoryTotal | GpuMemoryPercent => (Icon::GpuMemory, "tone-gpu"),
+        GpuFrequency | GpuFps => (Icon::CpuFrequency, "tone-gpu"),
+        CpuTemperature | GpuTemperature | WeatherTemperature | WeatherTemperatureFelt => {
+            (Icon::Temperature, "tone-temperature")
+        }
         CpuFan | GpuFan => (Icon::Fan, "tone-temperature"),
-        Ram | RamUsed | RamFree | RamTotal | SwapPercent | SwapUsed | SwapFree | SwapTotal => {
+        Ram | RamUsed | RamFree | RamTotal | SwapPercent => {
             (Icon::Memory, "tone-memory")
         }
         DiskPercent | DiskUsed | DiskFree | DiskTotal => (Icon::Disk, "tone-disk"),
-        EthernetDownload | Ping => (Icon::NetworkDownload, "tone-network"),
-        EthernetUpload => (Icon::NetworkUpload, "tone-network"),
-        WifiDownload => (Icon::WifiDownload, "tone-network"),
-        WifiUpload => (Icon::WifiUpload, "tone-network"),
+        EthernetDownload | EthernetDownloaded | Ping => (Icon::NetworkDownload, "tone-network"),
+        EthernetUpload | EthernetUploaded => (Icon::NetworkUpload, "tone-network"),
+        WifiDownload | WifiDownloaded => (Icon::WifiDownload, "tone-network"),
+        WifiUpload | WifiUploaded => (Icon::WifiUpload, "tone-network"),
         Date => (Icon::Calendar, ""),
-        Time => (Icon::Clock, ""),
-        Uptime => (Icon::Uptime, ""),
+        Time | WeatherUpdateTime => (Icon::Clock, ""),
+        Uptime | UptimeSeconds => (Icon::Uptime, ""),
+        WeatherHumidity | WeatherDescription => (Icon::Info, ""),
     }
 }
 
 fn icon(glyph: Icon, size: i32) -> gtk::DrawingArea {
     icons::widget(glyph, size)
-}
-
-fn format_icon(presentation: Presentation) -> gtk::DrawingArea {
-    let glyph = gtk::DrawingArea::builder()
-        .content_width(18)
-        .content_height(18)
-        .halign(gtk::Align::Center)
-        .build();
-    glyph.add_css_class("format-glyph");
-    glyph.set_draw_func(move |area, context, width, height| {
-        let tint = area.style_context().color();
-        context.scale(f64::from(width) / 18.0, f64::from(height) / 18.0);
-        context.set_source_rgba(
-            tint.red().into(),
-            tint.green().into(),
-            tint.blue().into(),
-            tint.alpha().into(),
-        );
-        context.set_line_width(1.45);
-        context.set_line_cap(cairo::LineCap::Round);
-        context.set_line_join(cairo::LineJoin::Round);
-        match presentation {
-            Presentation::Value => {
-                for x in [7.0, 12.0] {
-                    context.move_to(x + 1.0, 3.0);
-                    context.line_to(x - 1.0, 15.0);
-                }
-                for y in [6.8, 11.2] {
-                    context.move_to(3.0, y);
-                    context.line_to(15.0, y);
-                }
-            }
-            Presentation::Bar => {
-                context.rectangle(2.0, 5.0, 14.0, 8.0);
-                context.move_to(4.5, 9.0);
-                context.line_to(10.5, 9.0);
-            }
-            Presentation::Radial => {
-                context.arc(9.0, 9.0, 5.6, 0.0, std::f64::consts::TAU);
-            }
-            Presentation::History => {
-                context.move_to(2.0, 12.5);
-                context.line_to(6.0, 8.0);
-                context.line_to(10.5, 11.0);
-                context.line_to(16.0, 4.0);
-            }
-        }
-        if let Err(error) = context.stroke() {
-            eprintln!("{}", tr!(IconError, error = error));
-        }
-    });
-    glyph
 }
 
 fn graphic_label(glyph: Icon, text: &str, show_text: bool) -> gtk::Box {
@@ -5436,55 +5652,199 @@ fn backdrop_menu_button(editor: &Rc<Editor>) -> gtk::MenuButton {
     button
 }
 
-fn show_save_as_dialog(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
-    let dialog = gtk::Dialog::builder()
-        .title(tr!(SaveAsTitle))
-        .transient_for(window)
-        .modal(true)
-        .default_width(360)
-        .build();
-    dialog.add_button(tr!(Cancel), gtk::ResponseType::Cancel);
-    dialog
-        .add_button(tr!(SaveProject), gtk::ResponseType::Accept)
-        .add_css_class("suggested-action");
-    dialog.set_default_response(gtk::ResponseType::Accept);
+fn parse_custom_bbox(text: &str) -> Option<[i32; 4]> {
+    let parts: Vec<i32> = text
+        .split(',')
+        .map(|s| s.trim().parse::<i32>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let [x1, y1, x2, y2] = parts.as_slice() else {
+        return None;
+    };
+    (*x1 >= 0 && *y1 >= 0 && *x2 > *x1 && *y2 > *y1).then_some([*x1, *y1, *x2, *y2])
+}
 
-    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    box_.set_margin_top(14);
-    box_.set_margin_bottom(14);
-    box_.set_margin_start(14);
-    box_.set_margin_end(14);
+fn theme_metadata_menu_button(editor: &Rc<Editor>) -> gtk::MenuButton {
+    let button = gtk::MenuButton::new();
+    button.add_css_class("project-control");
+    button.set_focus_on_click(false);
+    button.set_child(Some(&ribbon::command_face(
+        Icon::Settings,
+        tr!(ThemeMetadata),
+        true,
+    )));
+    button.set_tooltip_text(Some(tr!(ThemeMetadata)));
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    content.set_margin_top(10);
+    content.set_margin_bottom(10);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+
+    let author_entry = gtk::Entry::builder()
+        .max_length(120)
+        .width_chars(18)
+        .placeholder_text("@github_user")
+        .build();
+    let rgb_led_enabled = gtk::CheckButton::with_label(tr!(ThemeRgbLed));
+    let rgb_led_color = gtk::ColorButton::builder()
+        .title(tr!(ThemeRgbLed))
+        .use_alpha(false)
+        .build();
+    let rgb_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    rgb_row.append(&rgb_led_enabled);
+    rgb_row.append(&rgb_led_color);
+
+    content.append(&BlockControls::field_row(tr!(ThemeAuthor), &author_entry));
+    content.append(&rgb_row);
+
+    let popover = gtk::Popover::builder().child(&content).build();
+    button.set_popover(Some(&popover));
+
+    let syncing = Rc::new(Cell::new(false));
+    popover.connect_show({
+        let edit = Rc::downgrade(editor);
+        let syncing = Rc::clone(&syncing);
+        let author_entry = author_entry.clone();
+        let rgb_led_enabled = rgb_led_enabled.clone();
+        let rgb_led_color = rgb_led_color.clone();
+        move |_| {
+            let Some(edit) = edit.upgrade() else {
+                return;
+            };
+            syncing.set(true);
+            let project = edit.project.borrow();
+            author_entry.set_text(project.theme.author.as_deref().unwrap_or(""));
+            rgb_led_enabled.set_active(project.theme.rgb_led.is_some());
+            rgb_led_color.set_sensitive(project.theme.rgb_led.is_some());
+            rgb_led_color.set_rgba(&color_to_rgba(
+                project.theme.rgb_led.unwrap_or([255, 255, 255]),
+            ));
+            syncing.set(false);
+        }
+    });
+
+    author_entry.connect_changed({
+        let edit = Rc::downgrade(editor);
+        let syncing = Rc::clone(&syncing);
+        move |entry| {
+            if syncing.get() {
+                return;
+            }
+            if let Some(edit) = edit.upgrade() {
+                let text = entry.text();
+                edit.project.borrow_mut().change(|theme| {
+                    theme.set_author(Some(text.as_str()));
+                });
+                edit.update_save_state();
+            }
+        }
+    });
+
+    let apply_rgb_led = {
+        let edit = Rc::downgrade(editor);
+        let syncing = Rc::clone(&syncing);
+        let rgb_led_enabled = rgb_led_enabled.clone();
+        let rgb_led_color = rgb_led_color.clone();
+        Rc::new(move || {
+            if syncing.get() {
+                return;
+            }
+            let enabled = rgb_led_enabled.is_active();
+            rgb_led_color.set_sensitive(enabled);
+            let color = enabled.then(|| rgba_to_color(&rgb_led_color.rgba()));
+            if let Some(edit) = edit.upgrade() {
+                edit.project.borrow_mut().change(|theme| {
+                    theme.set_rgb_led(color);
+                });
+                edit.update_save_state();
+            }
+        })
+    };
+    rgb_led_enabled.connect_toggled({
+        let f = Rc::clone(&apply_rgb_led);
+        move |_| f()
+    });
+    rgb_led_color.connect_color_set({
+        let f = Rc::clone(&apply_rgb_led);
+        move |_| f()
+    });
+
+    button
+}
+
+fn show_save_as_dialog(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
+    let dialog = create_modal_window(window, tr!(SaveAsTitle), 400, false, false);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    body.add_css_class("modal-body");
+
+    let header_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    header_row.append(&modal_badge(Icon::Save, false));
+    let title = label(tr!(SaveAsTitle), "modal-title");
+    title.set_xalign(0.0);
+    title.set_valign(gtk::Align::Center);
+    title.set_hexpand(true);
+    header_row.append(&title);
+    header_row.append(&modal_close_button(&dialog));
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&header_row));
+    body.append(&handle);
+
     let current = editor.project.borrow().name().unwrap_or_default();
     let entry = gtk::Entry::builder()
         .text(&current)
         .max_length(100)
         .activates_default(true)
         .build();
+    let field_col = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let caption = label(tr!(ProjectNameLabel), "secondary");
+    caption.set_xalign(0.0);
+    caption.set_mnemonic_widget(Some(&entry));
     let status = wrapping_label("", "status-error");
     status.set_visible(false);
-    box_.append(&label(tr!(RenameProjectTitle), "secondary"));
-    box_.append(&entry);
-    box_.append(&status);
-    dialog.content_area().append(&box_);
+    field_col.append(&caption);
+    field_col.append(&entry);
+    field_col.append(&status);
+    body.append(&field_col);
+    root.append(&body);
 
-    let edit = Rc::clone(editor);
-    let input = entry.clone();
-    dialog.connect_response(move |dialog, response| {
-        if response == gtk::ResponseType::Accept {
-            match edit.save_as_project(&input.text()) {
-                Ok(msg) => {
-                    edit.message(&msg, false);
-                    dialog.close();
-                }
-                Err(err) => {
-                    status.set_label(&err);
-                    status.set_visible(true);
-                }
-            }
-        } else {
+    let footer = modal_footer();
+    let cancel_btn = modal_button(tr!(Cancel), None);
+    let save_btn = modal_button(tr!(SaveProject), Some("export-target"));
+    save_btn.set_receives_default(true);
+    footer.append(&modal_spacer());
+    footer.append(&cancel_btn);
+    footer.append(&save_btn);
+    root.append(&footer);
+
+    dialog.set_child(Some(&root));
+    dialog.set_default_widget(Some(&save_btn));
+
+    let dlg = dialog.downgrade();
+    cancel_btn.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
             dialog.close();
         }
     });
+    let dlg = dialog.downgrade();
+    let edit = Rc::clone(editor);
+    let input = entry.clone();
+    save_btn.connect_clicked(move |_| {
+        match edit.save_as_project(&input.text()) {
+            Ok(msg) => {
+                edit.message(&msg, false);
+                if let Some(dialog) = dlg.upgrade() {
+                    dialog.close();
+                }
+            }
+            Err(err) => {
+                status.set_label(&err);
+                status.set_visible(true);
+            }
+        }
+    });
+
     dialog.present();
     entry.grab_focus();
     entry.select_region(0, -1);
@@ -5563,14 +5923,22 @@ fn recent_menu_button(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) -> g
 }
 
 fn show_templates_dialog(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
-    let dialog = gtk::Dialog::builder()
-        .title(tr!(TemplatesTitle))
-        .transient_for(window)
-        .modal(true)
-        .default_width(760)
-        .default_height(500)
-        .build();
-    dialog.add_button(tr!(Close), gtk::ResponseType::Cancel);
+    let dialog = create_modal_window(window, tr!(TemplatesTitle), 760, true, true);
+    dialog.set_default_height(520);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    header.add_css_class("modal-header");
+    header.append(&modal_badge(Icon::Template, false));
+    let title = label(tr!(TemplatesTitle), "modal-title");
+    title.set_xalign(0.0);
+    title.set_valign(gtk::Align::Center);
+    title.set_hexpand(true);
+    header.append(&title);
+    header.append(&modal_close_button(&dialog));
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&header));
+    root.append(&handle);
 
     let grid = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
@@ -5642,10 +6010,27 @@ fn show_templates_dialog(window: &gtk::ApplicationWindow, editor: &Rc<Editor>) {
 
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .overlay_scrolling(false)
         .vexpand(true)
         .child(&grid)
         .build();
-    dialog.content_area().append(&scroll);
-    dialog.connect_response(|dialog, _| dialog.close());
+    root.append(&scroll);
+
+    let footer = modal_footer();
+    let close_btn = modal_button(tr!(Close), None);
+    close_btn.set_receives_default(true);
+    footer.append(&modal_spacer());
+    footer.append(&close_btn);
+    root.append(&footer);
+
+    dialog.set_child(Some(&root));
+    dialog.set_default_widget(Some(&close_btn));
+
+    let dlg = dialog.downgrade();
+    close_btn.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
+        }
+    });
     dialog.present();
 }

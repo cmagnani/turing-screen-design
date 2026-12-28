@@ -20,10 +20,11 @@ Die Werkzeugleiste ist als einklappbares Menüband mit 10 Registern aufgebaut (*
 
 ### Schnell mit einer Vorlage starten
 
-Öffnen Sie **Datei → Vorlagen …**, um eine von 5 fertigen Vorlagen zu laden (alle bestehen die Exportprüfung ohne Hinweise):
+Öffnen Sie **Datei → Vorlagen …**, um eine von 6 fertigen Vorlagen zu laden (alle bestehen die Exportprüfung ohne Hinweise):
 
 - **Kompakt Modern (3,5″ Hochformat)**: Verlaufshintergrund mit abgerundeten Karten und Uhr.
 - **Dunkler Schreibtisch (3,5″ Querformat)**: zwei 270°-Anzeigen für CPU/GPU mit RAM/Laufwerk-Balken.
+- **Komplett-Monitor Modern (3,5″ Querformat)**: Bento-Dashboard mit CPU-/GPU-Anzeigen, Kurven, RAM/Swap, Laufwerk, Ethernet und Uhr.
 - **Vollständiges Dashboard (5″ Querformat)**: Verlaufsdiagramme, Temperaturen, VRAM, Netzwerk und Uhr.
 - **Rundes Zifferblatt (2,1″ / 2,8″ rund)**: zentrierte Ringanzeige für runde Bildschirme.
 - **Panoramaleiste (9,2″ Querformat)**: breite Leiste innerhalb von 1920 × 462 px.
@@ -43,7 +44,6 @@ Die Werkzeugleiste ist als einklappbares Menüband mit 10 Registern aufgebaut (*
    - **Farbe**, **Hintergrundpalette** und **Pipette**: eine beliebige RGB-Farbe wählen, eine der bis zu 5 automatisch aus dem Hintergrundbild erkannten Farben anklicken oder mit der Pipette direkt von der Arbeitsfläche aufnehmen (**Esc** bricht ab).
    - **Blockhintergrund anzeigen** und **Messwertbezeichnung anzeigen**: bei unterstützten Blöcken ein- oder ausblenden.
    - **Erweiterte Optionen**: Details wie Einheit, Intervall, Min.-/Max.-Werte, Balkenrahmen und Spurfarbe, Uhrformat, Kreiswinkel/-stärke/-richtung sowie Verlaufspunkte, Autoskalierung und Achsen (siehe [Messwerte und Optionen](Metrics-DE)).
-6. Alternativ klappen Sie **Stile und Farben ziehen** unter **Blockeinstellungen** aus, um Stile oder Farbfelder direkt auf einen Block zu ziehen.
 
 ![Bereich Blockeinstellungen für einen ausgewählten Messwertblock](images/guide-block-settings.png)
 

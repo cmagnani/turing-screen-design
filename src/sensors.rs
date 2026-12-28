@@ -41,9 +41,6 @@ pub struct MemSnapshot {
     pub ram_free_mb: f64,
     pub ram_total_mb: f64,
     pub swap_percent: f64,
-    pub swap_used_mb: f64,
-    pub swap_free_mb: f64,
-    pub swap_total_mb: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,6 +86,17 @@ impl LiveCollector {
             && let Some(pct) = cpu_percent(prev, curr)
         {
             self.push(&mut readings, Metric::Cpu, format!("{pct:.0}%"), pct);
+        }
+
+        if let Ok(loadavg) = fs::read_to_string("/proc/loadavg") {
+            let cpus = std::thread::available_parallelism()
+                .map(std::num::NonZeroUsize::get)
+                .unwrap_or(1);
+            if let Some((l1, l5, l15)) = parse_proc_loadavg(&loadavg, cpus) {
+                self.push(&mut readings, Metric::CpuLoad1, format!("{l1:.0}%"), l1);
+                self.push(&mut readings, Metric::CpuLoad5, format!("{l5:.0}%"), l5);
+                self.push(&mut readings, Metric::CpuLoad15, format!("{l15:.0}%"), l15);
+            }
         }
 
         if let Some(ghz) = read_cpu_freq_ghz() {
@@ -151,24 +159,6 @@ impl LiveCollector {
                 format!("{:.0}%", mem.swap_percent),
                 mem.swap_percent,
             );
-            self.push(
-                &mut readings,
-                Metric::SwapUsed,
-                format!("{:.0} M", mem.swap_used_mb),
-                mem.swap_used_mb,
-            );
-            self.push(
-                &mut readings,
-                Metric::SwapFree,
-                format!("{:.0} M", mem.swap_free_mb),
-                mem.swap_free_mb,
-            );
-            self.push(
-                &mut readings,
-                Metric::SwapTotal,
-                format!("{:.0} M", mem.swap_total_mb),
-                mem.swap_total_mb,
-            );
         }
 
         if let Some((used, free, total, pct)) = read_disk_usage() {
@@ -195,6 +185,30 @@ impl LiveCollector {
 
         if let Ok(net) = fs::read_to_string("/proc/net/dev") {
             let curr = parse_proc_net_dev(&net);
+            self.push(
+                &mut readings,
+                Metric::EthernetDownloaded,
+                format_bytes(curr.eth_rx),
+                curr.eth_rx as f64,
+            );
+            self.push(
+                &mut readings,
+                Metric::EthernetUploaded,
+                format_bytes(curr.eth_tx),
+                curr.eth_tx as f64,
+            );
+            self.push(
+                &mut readings,
+                Metric::WifiDownloaded,
+                format_bytes(curr.wifi_rx),
+                curr.wifi_rx as f64,
+            );
+            self.push(
+                &mut readings,
+                Metric::WifiUploaded,
+                format_bytes(curr.wifi_tx),
+                curr.wifi_tx as f64,
+            );
             if let Some((prev, prev_time)) = self.prev_net.replace((curr, now)) {
                 let dt = now.duration_since(prev_time).as_secs_f64();
                 if dt > 0.05 {
@@ -234,6 +248,12 @@ impl LiveCollector {
             && let Some(secs) = parse_uptime_seconds(&uptime)
         {
             self.push(&mut readings, Metric::Uptime, format_uptime(secs), secs as f64);
+            self.push(
+                &mut readings,
+                Metric::UptimeSeconds,
+                secs.to_string(),
+                secs as f64,
+            );
         }
 
         if let Ok(dt) = glib::DateTime::now_local() {
@@ -298,6 +318,19 @@ pub fn cpu_percent(prev: CpuTotals, curr: CpuTotals) -> Option<f64> {
     Some((db as f64 / dt as f64 * 100.0).clamp(0.0, 100.0))
 }
 
+pub fn parse_proc_loadavg(text: &str, cpu_count: usize) -> Option<(f64, f64, f64)> {
+    let mut parts = text.split_whitespace();
+    let l1 = parts.next()?.parse::<f64>().ok()?;
+    let l5 = parts.next()?.parse::<f64>().ok()?;
+    let l15 = parts.next()?.parse::<f64>().ok()?;
+    let scale = 100.0 / (cpu_count.max(1) as f64);
+    Some((
+        (l1 * scale).max(0.0),
+        (l5 * scale).max(0.0),
+        (l15 * scale).max(0.0),
+    ))
+}
+
 pub fn parse_proc_meminfo(text: &str) -> Option<MemSnapshot> {
     let mut mem_total = 0.0;
     let mut mem_avail = 0.0;
@@ -334,9 +367,6 @@ pub fn parse_proc_meminfo(text: &str) -> Option<MemSnapshot> {
         } else {
             0.0
         },
-        swap_used_mb: swap_used / 1024.0,
-        swap_free_mb: swap_free / 1024.0,
-        swap_total_mb: swap_total / 1024.0,
     })
 }
 
@@ -393,6 +423,19 @@ fn format_rate(bytes_per_sec: f64) -> String {
         format!("{:.1} K/s", bytes_per_sec / 1_000.0)
     } else {
         format!("{bytes_per_sec:.0} B/s")
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= 1_000_000_000.0 {
+        format!("{:.1} G", b / 1_000_000_000.0)
+    } else if b >= 1_000_000.0 {
+        format!("{:.1} M", b / 1_000_000.0)
+    } else if b >= 1_000.0 {
+        format!("{:.1} K", b / 1_000.0)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -501,5 +544,10 @@ mod tests {
 
         assert_eq!(parse_uptime_seconds("93784.21 12345.0"), Some(93784));
         assert_eq!(format_uptime(93784), "1d 02:03:04");
+        assert_eq!(parse_proc_loadavg("1.00 0.50 0.25 1/500 1234", 4), Some((25.0, 12.5, 6.25)));
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2_500), "2.5 K");
+        assert_eq!(format_bytes(3_400_000), "3.4 M");
+        assert_eq!(format_bytes(4_800_000_000), "4.8 G");
     }
 }

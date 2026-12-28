@@ -2,7 +2,7 @@
 
 [Startseite](Home) · [Erste Schritte](Guide-DE) · [Projekte und Designs](Themes-DE) · [Bildschirme und Einstellungen](Screens-DE) · [English](Metrics-EN) · [Français](Metrics-FR) · **Deutsch** · [Español](Metrics-ES)
 
-Turing Screen Design enthält **30 integrierte Messwerte** für Turing Smart Screen Python 3.10.0, Unterstützung für **eigene Sensoren (`CUSTOM`)** sowie **Erweiterte Optionen** je Blocktyp.
+Turing Screen Design enthält **42 integrierte Messwerte** für Turing Smart Screen Python 3.10.0, Unterstützung für **eigene Sensoren (`CUSTOM`)** sowie **Erweiterte Optionen** je Blocktyp.
 
 ## Integrierte Messwerte (30)
 

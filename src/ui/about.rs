@@ -4,7 +4,10 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
-use super::{Icon, icon, label, wrapping_label};
+use super::{
+    Icon, create_modal_window, icon, label, modal_button, modal_close_button, modal_footer,
+    wrapping_label,
+};
 use crate::i18n::tr;
 use crate::updates::{self, UpdateState};
 
@@ -170,26 +173,12 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
         monitor.refresh();
     }
 
-    let dialog = gtk::Dialog::builder()
-        .title(tr!(AboutTitle))
-        .transient_for(window)
-        .modal(true)
-        .default_width(470)
-        .resizable(false)
-        .build();
-    dialog.add_css_class("editor");
-    dialog.add_button(tr!(Close), gtk::ResponseType::Close);
-    dialog.set_default_response(gtk::ResponseType::Close);
-    dialog.connect_response(|dialog, _| dialog.close());
-
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 14);
-    content.set_margin_top(20);
-    content.set_margin_bottom(14);
-    content.set_margin_start(20);
-    content.set_margin_end(20);
+    let dialog = create_modal_window(window, tr!(AboutTitle), 470, false, true);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
     // 1. Header
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    header.add_css_class("modal-header");
     header.set_valign(gtk::Align::Center);
     let mark = icon(Icon::Display, 28);
     mark.add_css_class("brand-icon");
@@ -197,6 +186,7 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
     mark.set_valign(gtk::Align::Center);
     header.append(&mark);
     let heading = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    heading.set_hexpand(true);
     let app_title = label(updates::APP_NAME, "about-title");
     app_title.set_xalign(0.0);
     let description = wrapping_label(tr!(AboutDescription), "secondary");
@@ -205,7 +195,16 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
     heading.append(&app_title);
     heading.append(&description);
     header.append(&heading);
-    content.append(&header);
+    header.append(&modal_close_button(&dialog));
+    let handle = gtk::WindowHandle::new();
+    handle.set_child(Some(&header));
+    root.append(&handle);
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_margin_top(16);
+    content.set_margin_bottom(16);
+    content.set_margin_start(20);
+    content.set_margin_end(20);
 
     // 2. Update alert card
     let alert_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -285,7 +284,26 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
     card.attach(&compat_value, 1, 3, 1, 1);
 
     content.append(&card);
-    dialog.content_area().append(&content);
+    root.append(&content);
+
+    let footer = modal_footer();
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    let close_btn = modal_button(tr!(Close), None);
+    close_btn.set_receives_default(true);
+    footer.append(&spacer);
+    footer.append(&close_btn);
+    root.append(&footer);
+
+    dialog.set_child(Some(&root));
+    dialog.set_default_widget(Some(&close_btn));
+
+    let dlg = dialog.downgrade();
+    close_btn.connect_clicked(move |_| {
+        if let Some(dialog) = dlg.upgrade() {
+            dialog.close();
+        }
+    });
 
     let dialog_ref = dialog.downgrade();
     let version_ref = github_version_label.downgrade();

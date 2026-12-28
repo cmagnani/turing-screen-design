@@ -9,6 +9,17 @@ scrollbar slider {
     border-width: 0;
 }
 
+scrollbar,
+scrollbar:hover,
+scrollbar.hovering,
+scrollbar range,
+scrollbar trough {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
 .editor-header {
     color: @editor_text;
     background: @editor_surface;
@@ -74,7 +85,7 @@ scrollbar slider {
 .project-control, .editor dropdown > button, .editor-header menubutton > button,
 .ribbon-menus menubutton > button,
 .theme-checks > button,
-.format-tile, .module-tile {
+.module-tile {
     color: @editor_text;
     background: @editor_surface;
     border: 1px solid @editor_line;
@@ -94,7 +105,7 @@ scrollbar slider {
 .project-control:checked, .theme-checks > button:hover, .theme-checks > button:checked,
 .editor-header menubutton > button:hover, .editor-header menubutton > button:checked,
 .ribbon-menus menubutton > button:hover, .ribbon-menus menubutton > button:checked,
-.format-tile:hover, .module-tile:hover {
+.module-tile:hover {
     background: @editor_soft;
     border-color: @editor_active_line;
 }
@@ -115,6 +126,18 @@ scrollbar slider {
 .project-control.export-target:hover, .project-control.export-target:drop(active) {
     background: @editor_accent_hover;
     border-color: @editor_on_accent;
+}
+
+.project-control.danger-action {
+    background: @editor_danger_bg;
+    color: @editor_error;
+    border-color: mix(@editor_danger_bg, @editor_error, 0.34);
+    font-weight: 600;
+}
+
+.project-control.danger-action:hover {
+    background: mix(@editor_danger_bg, @editor_error, 0.16);
+    border-color: @editor_error;
 }
 
 .editor popover > contents, .editor popover > arrow {
@@ -332,6 +355,9 @@ scrollbar slider {
     min-height: 7px;
     background: linear-gradient(transparent 3px, @editor_line 3px, @editor_line 4px, transparent 4px);
 }
+.inspector scrollbar.vertical {
+    margin-left: 4px;
+}
 
 .layer-row {
     padding: 6px 7px;
@@ -390,23 +416,6 @@ scrollbar slider {
     border-color: @editor_error;
 }
 
-.format-tile { padding: 4px 4px; font-size: 11px; }
-.format-glyph { color: @editor_accent; }
-
-.swatch {
-    min-width: 19px;
-    min-height: 19px;
-    border: 1px solid @editor_muted;
-    border-radius: 6px;
-}
-
-.swatch:hover { border-color: @editor_accent; }
-.ice { background: #e6f2ff; }
-.blue { background: #8eafff; }
-.mint { background: #77e3bd; }
-.gold { background: #ffca7b; }
-.rose { background: #ff9db3; }
-
 .draw-swatch {
     min-width: 22px;
     min-height: 22px;
@@ -440,8 +449,9 @@ scrollbar slider {
 
 .geometry-cell { padding: 0 2px 2px; }
 .geometry-key { color: @editor_muted; font-size: 10px; }
-.geometry-value, .block-text-entry, .layer-name-entry {
+.editor entry, .geometry-value, .block-text-entry, .layer-name-entry {
     color: @editor_text;
+    caret-color: @editor_text;
     background: @editor_surface;
     border: 1px solid @editor_line;
     border-radius: 7px;
@@ -452,14 +462,118 @@ scrollbar slider {
 }
 .geometry-value { font-family: monospace; }
 
-.geometry-value:focus-within, .block-text-entry:focus-within, .layer-name-entry:focus-within {
+.editor entry:focus-within, .geometry-value:focus-within, .block-text-entry:focus-within, .layer-name-entry:focus-within {
     border-color: @editor_active_line;
     box-shadow: inset 0 0 0 1px @editor_active_line;
 }
 
-.geometry-value:disabled {
+.editor entry:disabled, .geometry-value:disabled {
     color: @editor_muted;
     background: @editor_bg;
+}
+
+.editor entry > text > selection, .editor spinbutton > text > selection {
+    background: @editor_accent;
+    color: @editor_on_accent;
+}
+
+.editor spinbutton {
+    color: @editor_text;
+    background: @editor_surface;
+    border: 1px solid @editor_line;
+    border-radius: 7px;
+    box-shadow: none;
+    text-shadow: none;
+    min-height: 25px;
+    padding: 0;
+}
+
+.editor spinbutton:focus-within {
+    border-color: @editor_active_line;
+    box-shadow: inset 0 0 0 1px @editor_active_line;
+}
+
+.editor spinbutton:disabled {
+    color: @editor_muted;
+    background: @editor_bg;
+    opacity: 0.62;
+}
+
+.editor spinbutton > text {
+    color: @editor_text;
+    caret-color: @editor_text;
+    background: transparent;
+    padding: 2px 7px;
+    min-width: 28px;
+}
+
+.editor spinbutton > button {
+    color: @editor_text;
+    background: transparent;
+    background-image: none;
+    border: 0;
+    border-left: 1px solid @editor_line;
+    border-radius: 0;
+    box-shadow: none;
+    text-shadow: none;
+    min-width: 22px;
+    min-height: 23px;
+    padding: 0 4px;
+}
+
+.editor spinbutton > button:last-child {
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
+}
+
+.editor spinbutton > button:hover {
+    background: @editor_soft;
+    color: @editor_text;
+}
+
+.editor spinbutton > button:active {
+    background: @editor_line;
+}
+
+.editor spinbutton > button:disabled {
+    color: @editor_muted;
+    background: transparent;
+    opacity: 0.55;
+}
+
+.editor colorbutton > button {
+    color: @editor_text;
+    background: @editor_surface;
+    background-image: none;
+    border: 1px solid @editor_line;
+    border-radius: 9px;
+    box-shadow: none;
+    text-shadow: none;
+    padding: 4px;
+    min-height: 25px;
+    min-width: 38px;
+}
+
+.editor colorbutton > button:hover {
+    background: @editor_soft;
+    border-color: @editor_active_line;
+}
+
+.editor colorbutton > button:disabled {
+    color: @editor_muted;
+    background: @editor_bg;
+    opacity: 0.62;
+}
+
+.editor colorbutton > button colorswatch {
+    border: 1px solid @editor_line;
+    border-radius: 5px;
+    box-shadow: none;
+}
+
+.editor colorbutton > button colorswatch overlay {
+    border: none;
+    box-shadow: none;
 }
 
 .aspect-lock {
@@ -604,4 +718,89 @@ scrollbar slider {
 .font-sample-preview {
     border-radius: 7px;
     border: 1px solid @editor_line;
+}
+
+.modal-hidden-titlebar {
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+window.modal-window {
+    background: @editor_surface;
+    border-radius: 14px;
+    border: 1px solid @editor_line;
+}
+
+window.modal-window.modal-cards {
+    background: @editor_bg;
+}
+
+.modal-header {
+    padding: 16px 18px 14px;
+    background: @editor_surface;
+    border-bottom: 1px solid @editor_line;
+    border-top-left-radius: 13px;
+    border-top-right-radius: 13px;
+}
+
+.modal-body {
+    padding: 18px 20px 16px;
+}
+
+.modal-footer {
+    padding: 11px 16px;
+    background: @editor_bg;
+    border-top: 1px solid @editor_line;
+    border-bottom-left-radius: 13px;
+    border-bottom-right-radius: 13px;
+}
+
+window.modal-window.modal-cards .modal-footer {
+    background: @editor_surface;
+}
+
+.modal-badge {
+    min-width: 38px;
+    min-height: 38px;
+    border-radius: 10px;
+}
+
+.modal-badge-warning {
+    color: @editor_reference;
+    background: mix(@editor_surface, @editor_reference, 0.14);
+    border: 1px solid mix(@editor_surface, @editor_reference, 0.32);
+}
+
+.modal-badge-accent {
+    color: @editor_accent;
+    background: mix(@editor_surface, @editor_accent, 0.12);
+    border: 1px solid mix(@editor_surface, @editor_accent, 0.28);
+}
+
+.modal-title {
+    color: @editor_text;
+    font-size: 14px;
+    font-weight: 720;
+}
+
+.modal-close {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 4px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: @editor_muted;
+    box-shadow: none;
+}
+
+.modal-close:hover {
+    background: @editor_soft;
+    color: @editor_text;
+    border-color: @editor_line;
 }

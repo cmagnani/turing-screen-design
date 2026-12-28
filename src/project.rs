@@ -11,8 +11,8 @@ use crate::i18n::tr;
 use crate::theme::{
     BackdropFill, Background, Content, CustomSensor, DEFAULT_SHAPE_LINE_WIDTH, HistoryStyle,
     IMAGE_SIZE, ImageAsset, ImportedStyle, Item, MAX_BLUR_RADIUS, MAX_CORNER_RADIUS,
-    MAX_DIM_OPACITY, Metric, Presentation, Profile, RadialStyle, Rect, Shape, ShapeStyle,
-    TextAlign, Theme, VerticalAlign, valid_label,
+    MAX_DIM_OPACITY, Metric, Presentation, Profile, RadialDecoration, RadialStyle, Rect, Shape,
+    ShapeStyle, TextAlign, Theme, VerticalAlign, valid_label,
 };
 
 pub const EXTENSION: &str = "turing-project";
@@ -50,6 +50,13 @@ const METRIC_LABEL_COLOR_KEY: &str = "Couleur libellé mesure";
 const BLOCK_BG_COLOR_KEY: &str = "Couleur fond bloc";
 const BAR_OUTLINE_KEY: &str = "Contour barre";
 const BAR_TRACK_COLOR_KEY: &str = "Couleur piste barre";
+const THEME_AUTHOR_KEY: &str = "Auteur";
+const THEME_RGB_LED_KEY: &str = "LED RVB";
+const MIN_SIZE_KEY: &str = "Largeur min texte";
+const REVERSE_DIRECTION_KEY: &str = "Sens inversé";
+const RADIAL_TEXT_OFFSET_KEY: &str = "Décalage texte radial";
+const RADIAL_CUSTOM_BBOX_KEY: &str = "Recadrage radial";
+const RADIAL_DECORATION_KEY: &str = "Décoration radiale";
 const CLIPBOARD_PREFIX: &str = "TURING-DESIGN-CLIPBOARD-V1\n";
 
 pub fn directory() -> PathBuf {
@@ -493,6 +500,12 @@ impl Project {
         if let Some(name) = &self.name {
             file.set_string(PROJECT_GROUP, PROJECT_NAME_KEY, name);
         }
+        if let Some(author) = &self.theme.author {
+            file.set_string(PROJECT_GROUP, THEME_AUTHOR_KEY, author);
+        }
+        if let Some([r, g, b]) = self.theme.rgb_led {
+            file.set_value(PROJECT_GROUP, THEME_RGB_LED_KEY, &format!("{r};{g};{b};"));
+        }
         file.set_string(PROJECT_GROUP, "Taille", self.theme.profile.diagonal());
         file.set_string(
             PROJECT_GROUP,
@@ -668,6 +681,20 @@ impl Project {
         }
         let mut theme = Theme::from_project(profile, background, layers).map_err(invalid)?;
         if file
+            .has_key(PROJECT_GROUP, THEME_AUTHOR_KEY)
+            .unwrap_or(false)
+            && let Ok(raw) = file.string(PROJECT_GROUP, THEME_AUTHOR_KEY)
+        {
+            theme.set_author(Some(raw.as_str()));
+        }
+        if file
+            .has_key(PROJECT_GROUP, THEME_RGB_LED_KEY)
+            .unwrap_or(false)
+            && let Ok(color) = read_color(&file, PROJECT_GROUP, THEME_RGB_LED_KEY)
+        {
+            theme.set_rgb_led(Some(color));
+        }
+        if file
             .has_key(PROJECT_GROUP, BACKDROP_TYPE_KEY)
             .unwrap_or(false)
             && let Ok(kind) = file.string(PROJECT_GROUP, BACKDROP_TYPE_KEY)
@@ -828,6 +855,12 @@ fn write_item_group(
         if let Some(show_unit) = item.options.show_unit.or(style.show_unit) {
             file.set_boolean(group, "Unité visible", show_unit);
         }
+        if let Some(min_size) = item.options.min_size.or(style.min_size) {
+            file.set_integer(group, MIN_SIZE_KEY, min_size);
+        }
+        if let Some(reverse) = item.options.reverse_direction.or(style.reverse_direction) {
+            file.set_boolean(group, REVERSE_DIRECTION_KEY, reverse);
+        }
         if let Some(font) = item.font() {
             file.set_string(group, "Police fichier", font);
         }
@@ -838,6 +871,7 @@ fn write_item_group(
             file.set_integer(group, "Angle début", radial.angle_start);
             file.set_integer(group, "Angle fin", radial.angle_end);
             file.set_integer(group, "Séparation radiale", radial.angle_sep);
+            file.set_integer(group, "Étapes radiales", radial.angle_steps);
             file.set_boolean(group, "Sens horaire", radial.clockwise);
             file.set_boolean(group, "Texte radial", radial.show_text);
             if let Some(width) = radial.width {
@@ -848,6 +882,23 @@ fn write_item_group(
             }
             if let Some([r, g, b]) = radial.font_color {
                 file.set_value(group, "Couleur texte radial", &format!("{r};{g};{b};"));
+            }
+            if radial.text_offset != [0, 0] {
+                file.set_value(
+                    group,
+                    RADIAL_TEXT_OFFSET_KEY,
+                    &format!("{};{};", radial.text_offset[0], radial.text_offset[1]),
+                );
+            }
+            if let Some([x1, y1, x2, y2]) = radial.custom_bbox {
+                file.set_value(
+                    group,
+                    RADIAL_CUSTOM_BBOX_KEY,
+                    &format!("{x1};{y1};{x2};{y2};"),
+                );
+            }
+            if radial.bar_decoration != RadialDecoration::None {
+                file.set_string(group, RADIAL_DECORATION_KEY, radial.bar_decoration.yaml_name());
             }
         }
         if let Some(history) = item.options.history.or(style.history) {
@@ -885,10 +936,17 @@ fn write_item_group(
         if let Some(show_unit) = item.options.show_unit {
             file.set_boolean(group, "Unité visible", show_unit);
         }
+        if let Some(min_size) = item.options.min_size {
+            file.set_integer(group, MIN_SIZE_KEY, min_size);
+        }
+        if let Some(reverse) = item.options.reverse_direction {
+            file.set_boolean(group, REVERSE_DIRECTION_KEY, reverse);
+        }
         if let Some(radial) = item.options.radial {
             file.set_integer(group, "Angle début", radial.angle_start);
             file.set_integer(group, "Angle fin", radial.angle_end);
             file.set_integer(group, "Séparation radiale", radial.angle_sep);
+            file.set_integer(group, "Étapes radiales", radial.angle_steps);
             file.set_boolean(group, "Sens horaire", radial.clockwise);
             file.set_boolean(group, "Texte radial", radial.show_text);
             if let Some(width) = radial.width {
@@ -899,6 +957,23 @@ fn write_item_group(
             }
             if let Some([r, g, b]) = radial.font_color {
                 file.set_value(group, "Couleur texte radial", &format!("{r};{g};{b};"));
+            }
+            if radial.text_offset != [0, 0] {
+                file.set_value(
+                    group,
+                    RADIAL_TEXT_OFFSET_KEY,
+                    &format!("{};{};", radial.text_offset[0], radial.text_offset[1]),
+                );
+            }
+            if let Some([x1, y1, x2, y2]) = radial.custom_bbox {
+                file.set_value(
+                    group,
+                    RADIAL_CUSTOM_BBOX_KEY,
+                    &format!("{x1};{y1};{x2};{y2};"),
+                );
+            }
+            if radial.bar_decoration != RadialDecoration::None {
+                file.set_string(group, RADIAL_DECORATION_KEY, radial.bar_decoration.yaml_name());
             }
         }
         if let Some(history) = item.options.history {
@@ -1160,15 +1235,45 @@ fn read_item_group(file: &glib::KeyFile, group: &str) -> io::Result<Item> {
                 .map_err(io::Error::other)?
                 .then(|| read_color(file, group, "Couleur texte radial"))
                 .transpose()?;
+            let angle_steps = file
+                .has_key(group, "Étapes radiales")
+                .map_err(io::Error::other)?
+                .then(|| integer(file, group, "Étapes radiales"))
+                .transpose()?
+                .unwrap_or(10)
+                .max(1);
+            let text_offset = file
+                .has_key(group, RADIAL_TEXT_OFFSET_KEY)
+                .unwrap_or(false)
+                .then(|| file.integer_list(group, RADIAL_TEXT_OFFSET_KEY).ok())
+                .flatten()
+                .filter(|v| v.len() == 2)
+                .map_or([0, 0], |v| [v[0].clamp(-500, 500), v[1].clamp(-500, 500)]);
+            let custom_bbox = file
+                .has_key(group, RADIAL_CUSTOM_BBOX_KEY)
+                .unwrap_or(false)
+                .then(|| file.integer_list(group, RADIAL_CUSTOM_BBOX_KEY).ok())
+                .flatten()
+                .filter(|v| v.len() == 4 && v[0] >= 0 && v[1] >= 0 && v[2] > v[0] && v[3] > v[1])
+                .map(|v| [v[0], v[1], v[2], v[3]]);
+            let bar_decoration = file
+                .string(group, RADIAL_DECORATION_KEY)
+                .ok()
+                .map(|s| RadialDecoration::from_name(&s))
+                .unwrap_or_default();
             Some(RadialStyle {
                 width,
                 angle_start: integer(file, group, "Angle début")?,
                 angle_end: integer(file, group, "Angle fin")?,
                 angle_sep: integer(file, group, "Séparation radiale")?,
+                angle_steps,
                 clockwise: file.boolean(group, "Sens horaire").unwrap_or(true),
                 bar_background,
                 show_text: file.boolean(group, "Texte radial").unwrap_or(true),
                 font_color,
+                custom_bbox,
+                text_offset,
+                bar_decoration,
             })
         } else {
             None
@@ -1207,6 +1312,20 @@ fn read_item_group(file: &glib::KeyFile, group: &str) -> io::Result<Item> {
             alignment,
             vertical_alignment,
             show_unit,
+            min_size: file
+                .has_key(group, MIN_SIZE_KEY)
+                .unwrap_or(false)
+                .then(|| {
+                    integer(file, group, MIN_SIZE_KEY)
+                        .ok()
+                        .filter(|&v| (0..=64).contains(&v))
+                })
+                .flatten(),
+            reverse_direction: file
+                .has_key(group, REVERSE_DIRECTION_KEY)
+                .unwrap_or(false)
+                .then(|| file.boolean(group, REVERSE_DIRECTION_KEY).ok())
+                .flatten(),
             font,
             axis_font,
             radial,
@@ -1292,6 +1411,20 @@ fn read_item_group(file: &glib::KeyFile, group: &str) -> io::Result<Item> {
         if file.has_key(group, "Unité visible").unwrap_or(false) {
             item.options.show_unit = file.boolean(group, "Unité visible").ok();
         }
+        item.options.min_size = file
+            .has_key(group, MIN_SIZE_KEY)
+            .unwrap_or(false)
+            .then(|| {
+                integer(file, group, MIN_SIZE_KEY)
+                    .ok()
+                    .filter(|&v| (0..=64).contains(&v))
+            })
+            .flatten();
+        item.options.reverse_direction = file
+            .has_key(group, REVERSE_DIRECTION_KEY)
+            .unwrap_or(false)
+            .then(|| file.boolean(group, REVERSE_DIRECTION_KEY).ok())
+            .flatten();
         if file.has_key(group, "Angle début").unwrap_or(false) {
             let width = file
                 .has_key(group, "Épaisseur radiale")
@@ -1308,15 +1441,45 @@ fn read_item_group(file: &glib::KeyFile, group: &str) -> io::Result<Item> {
                 .unwrap_or(false)
                 .then(|| read_color(file, group, "Couleur texte radial"))
                 .transpose()?;
+            let angle_steps = file
+                .has_key(group, "Étapes radiales")
+                .unwrap_or(false)
+                .then(|| integer(file, group, "Étapes radiales"))
+                .transpose()?
+                .unwrap_or(10)
+                .max(1);
+            let text_offset = file
+                .has_key(group, RADIAL_TEXT_OFFSET_KEY)
+                .unwrap_or(false)
+                .then(|| file.integer_list(group, RADIAL_TEXT_OFFSET_KEY).ok())
+                .flatten()
+                .filter(|v| v.len() == 2)
+                .map_or([0, 0], |v| [v[0].clamp(-500, 500), v[1].clamp(-500, 500)]);
+            let custom_bbox = file
+                .has_key(group, RADIAL_CUSTOM_BBOX_KEY)
+                .unwrap_or(false)
+                .then(|| file.integer_list(group, RADIAL_CUSTOM_BBOX_KEY).ok())
+                .flatten()
+                .filter(|v| v.len() == 4 && v[0] >= 0 && v[1] >= 0 && v[2] > v[0] && v[3] > v[1])
+                .map(|v| [v[0], v[1], v[2], v[3]]);
+            let bar_decoration = file
+                .string(group, RADIAL_DECORATION_KEY)
+                .ok()
+                .map(|s| RadialDecoration::from_name(&s))
+                .unwrap_or_default();
             item.options.radial = Some(RadialStyle {
                 width,
                 angle_start: integer(file, group, "Angle début")?,
                 angle_end: integer(file, group, "Angle fin")?,
                 angle_sep: integer(file, group, "Séparation radiale")?,
+                angle_steps,
                 clockwise: file.boolean(group, "Sens horaire").unwrap_or(true),
                 bar_background,
                 show_text: file.boolean(group, "Texte radial").unwrap_or(true),
                 font_color,
+                custom_bbox,
+                text_offset,
+                bar_decoration,
             });
         }
         if file.has_key(group, "Historique").unwrap_or(false) {
@@ -2203,6 +2366,8 @@ mod tests {
                 show_text: true,
                 font_color: Some([255, 255, 255]),
                 angle_sep: 0,
+                angle_steps: 10,
+                ..RadialStyle::default()
             });
             let bar = theme.place_metric(Metric::Ram, Point { x: 80, y: 150 });
             theme.apply_presentation(bar, Presentation::Bar).unwrap();
@@ -2320,5 +2485,44 @@ mod tests {
         let second = project.save_as(dir.path(), "Beta").unwrap();
         assert!(second.is_file());
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn metadata_and_advanced_widget_options_round_trip() {
+        let mut project = Project::default();
+        project.change(|theme| {
+            theme.set_author(Some("@tester"));
+            theme.set_rgb_led(Some([12, 34, 56]));
+            let cpu = theme.place_metric(Metric::Cpu, Point { x: 80, y: 60 });
+            theme.item_mut(cpu).unwrap().options.min_size = Some(4);
+            let bar = theme.place_metric(Metric::Ram, Point { x: 80, y: 120 });
+            theme.apply_presentation(bar, Presentation::Bar).unwrap();
+            theme.item_mut(bar).unwrap().options.reverse_direction = Some(true);
+            let radial = theme.place_metric(Metric::Gpu, Point { x: 180, y: 180 });
+            theme
+                .apply_presentation(radial, Presentation::Radial)
+                .unwrap();
+            theme.item_mut(radial).unwrap().options.radial = Some(RadialStyle {
+                angle_steps: 16,
+                angle_sep: 4,
+                text_offset: [3, -2],
+                custom_bbox: Some([4, 6, 90, 92]),
+                bar_decoration: RadialDecoration::Ellipse,
+                ..RadialStyle::default()
+            });
+        });
+
+        let encoded = project.encode().unwrap();
+        let reopened = Project::decode(&encoded).unwrap();
+        assert_eq!(reopened.theme.author.as_deref(), Some("@tester"));
+        assert_eq!(reopened.theme.rgb_led, Some([12, 34, 56]));
+        assert_eq!(reopened.theme.items[0].min_size(), Some(4));
+        assert!(reopened.theme.items[1].reverse_direction());
+        let r = reopened.theme.items[2].radial_style();
+        assert_eq!(r.angle_steps, 16);
+        assert_eq!(r.angle_sep, 4);
+        assert_eq!(r.text_offset, [3, -2]);
+        assert_eq!(r.custom_bbox, Some([4, 6, 90, 92]));
+        assert_eq!(r.bar_decoration, RadialDecoration::Ellipse);
     }
 }

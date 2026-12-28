@@ -710,16 +710,44 @@ impl Default for HistoryStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RadialDecoration {
+    #[default]
+    None,
+    Ellipse,
+}
+
+impl RadialDecoration {
+    pub fn yaml_name(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Ellipse => "Ellipse",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Self {
+        if name.trim().eq_ignore_ascii_case("ellipse") {
+            Self::Ellipse
+        } else {
+            Self::None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RadialStyle {
     pub width: Option<i32>,
     pub angle_start: i32,
     pub angle_end: i32,
     pub angle_sep: i32,
+    pub angle_steps: i32,
     pub clockwise: bool,
     pub bar_background: Option<Color>,
     pub show_text: bool,
     pub font_color: Option<Color>,
+    pub custom_bbox: Option<[i32; 4]>,
+    pub text_offset: [i32; 2],
+    pub bar_decoration: RadialDecoration,
 }
 
 impl Default for RadialStyle {
@@ -729,10 +757,14 @@ impl Default for RadialStyle {
             angle_start: RADIAL_START,
             angle_end: RADIAL_END,
             angle_sep: 0,
+            angle_steps: 10,
             clockwise: true,
             bar_background: Some(METER_TRACK),
             show_text: true,
             font_color: None,
+            custom_bbox: None,
+            text_offset: [0, 0],
+            bar_decoration: RadialDecoration::None,
         }
     }
 }
@@ -748,6 +780,8 @@ pub struct ImportedStyle {
     pub alignment: TextAlign,
     pub vertical_alignment: VerticalAlign,
     pub show_unit: Option<bool>,
+    pub min_size: Option<i32>,
+    pub reverse_direction: Option<bool>,
     pub font: Option<String>,
     pub axis_font: Option<String>,
     pub radial: Option<RadialStyle>,
@@ -848,6 +882,8 @@ pub struct ItemOptions {
     pub bar_outline: bool,
     pub bar_track_color: Option<Color>,
     pub show_unit: Option<bool>,
+    pub min_size: Option<i32>,
+    pub reverse_direction: Option<bool>,
     pub range: Option<(f64, f64)>,
     pub interval: Option<i32>,
     pub format: Option<String>,
@@ -994,6 +1030,23 @@ impl Item {
             .show_unit
             .or_else(|| self.imported.as_ref().and_then(|style| style.show_unit))
             .unwrap_or(true)
+    }
+
+    pub fn min_size(&self) -> Option<i32> {
+        self.options
+            .min_size
+            .or_else(|| self.imported.as_ref().and_then(|style| style.min_size))
+    }
+
+    pub fn reverse_direction(&self) -> bool {
+        self.options
+            .reverse_direction
+            .or_else(|| {
+                self.imported
+                    .as_ref()
+                    .and_then(|style| style.reverse_direction)
+            })
+            .unwrap_or(false)
     }
 
     pub fn metric_label_text(&self) -> Option<&str> {
@@ -1235,6 +1288,8 @@ pub struct Theme {
     pub backdrop: BackdropFill,
     pub background: Option<Background>,
     pub items: Vec<Item>,
+    pub author: Option<String>,
+    pub rgb_led: Option<Color>,
     unlocked_groups: BTreeSet<i32>,
     group_names: BTreeMap<i32, String>,
     next_id: u64,
@@ -1243,6 +1298,14 @@ pub struct Theme {
 impl Theme {
     pub fn is_empty(&self) -> bool {
         self.background.is_none() && self.items.is_empty()
+    }
+
+    pub fn set_author(&mut self, author: Option<&str>) {
+        self.author = author.and_then(sanitize_author);
+    }
+
+    pub fn set_rgb_led(&mut self, color: Option<Color>) {
+        self.rgb_led = color;
     }
 
     pub fn has_visible_content(&self) -> bool {
@@ -1690,14 +1753,15 @@ impl Theme {
         let style = if metric.supports(presentation) {
             presentation
         } else {
-            Presentation::Value
+            metric.default_presentation()
         };
         self.insert(Content::Metric(metric, style), rect, color)
     }
 
     pub fn place_metric(&mut self, metric: Metric, center: Point) -> Element {
+        let style = metric.default_presentation();
         if let Some((element, original, group)) = self
-            .metric_item_mut(metric, Presentation::Value)
+            .metric_item_mut(metric, style)
             .map(|item| (item.element(), item.rect, item.group))
         {
             if group.is_some() {
@@ -1714,19 +1778,22 @@ impl Theme {
             }
             return element;
         }
+        let screen = self.profile.size();
+        let size = if style == Presentation::Bar {
+            Size::new(190.min(screen.width), 46.min(screen.height))
+        } else {
+            Size::new(
+                if metric.fitting_text().chars().count() > 10 {
+                    214
+                } else {
+                    152
+                },
+                54,
+            )
+        };
         self.insert(
-            Content::Metric(metric, Presentation::Value),
-            Rect::centered(
-                center,
-                Size::new(
-                    if metric.fitting_text().chars().count() > 10 {
-                        214
-                    } else {
-                        152
-                    },
-                    54,
-                ),
-            ),
+            Content::Metric(metric, style),
+            Rect::centered(center, size),
             DEFAULT_FOREGROUND,
         )
     }
@@ -2642,7 +2709,7 @@ impl Theme {
 
     pub fn set_custom_sensor_name(&mut self, element: Element, name: &str) -> Result<(), String> {
         let clean = name.trim();
-        if !valid_label(clean) {
+        if !valid_label(clean) || clean == "INTERVAL" {
             return Err(tr!(LayerNameLength).into());
         }
         let item = self.item_mut(element).ok_or(tr!(SelectedItemMissing))?;
@@ -2978,6 +3045,17 @@ fn scaled(value: i32, ratio: f64) -> i32 {
 fn fit_ratio(image: Size, screen: Size) -> f64 {
     (f64::from(screen.width) / f64::from(image.width))
         .min(f64::from(screen.height) / f64::from(image.height))
+}
+
+pub(crate) fn sanitize_author(text: &str) -> Option<String> {
+    let cleaned: String = text
+        .trim()
+        .chars()
+        .filter(|&c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
+        .take(120)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 pub(crate) fn valid_label(text: &str) -> bool {

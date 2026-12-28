@@ -43,6 +43,13 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
             continue;
         }
         if let Content::CustomMetric(sensor) = &item.content {
+            if sensor.name == "INTERVAL" {
+                issues.push(Issue {
+                    message: tr!(LayerNameLength).into(),
+                    elements: vec![item.element()],
+                });
+                continue;
+            }
             let (first, issue_index) = custom_slots
                 .entry((sensor.name.as_str(), sensor.presentation))
                 .or_insert((item.element(), None));
@@ -264,13 +271,27 @@ pub fn restore_editable_project(source: &str, directory: &Path) -> Option<Projec
 pub(crate) fn yaml(theme: &Theme) -> String {
     let profile = theme.profile;
     let size = profile.size();
-    let mut yaml = format!(
-        "display:\n  DISPLAY_SIZE: '{}\"'\n  DISPLAY_ORIENTATION: {}\nstatic_images:\n  BACKGROUND:\n    PATH: {BACKGROUND}\n    X: 0\n    Y: 0\n    WIDTH: {}\n    HEIGHT: {}\n",
+    let mut yaml = String::new();
+    if let Some(author) = theme.author.as_deref().filter(|s| !s.trim().is_empty()) {
+        let quoted = author.replace('\'', "''");
+        writeln!(yaml, "author: '{quoted}'").expect("writing to String");
+    }
+    writeln!(
+        yaml,
+        "display:\n  DISPLAY_SIZE: '{}\"'\n  DISPLAY_ORIENTATION: {}",
         profile.diagonal(),
         profile.orientation(),
-        size.width,
-        size.height
-    );
+    )
+    .expect("writing to String");
+    if let Some([r, g, b]) = theme.rgb_led {
+        writeln!(yaml, "  DISPLAY_RGB_LED: \"{r}, {g}, {b}\"").expect("writing to String");
+    }
+    writeln!(
+        yaml,
+        "static_images:\n  BACKGROUND:\n    PATH: {BACKGROUND}\n    X: 0\n    Y: 0\n    WIDTH: {}\n    HEIGHT: {}",
+        size.width, size.height
+    )
+    .expect("writing to String");
     if theme.items.is_empty() {
         return yaml;
     }
@@ -355,17 +376,40 @@ impl Channel<'_> {
             channel.write(yaml, depth + 1);
         }
         for &(metric, item, presentation) in &self.meters {
-            if depth == 2 {
-                metric_yaml(yaml, metric, item, presentation);
-            } else {
-                let mut block = String::new();
-                metric_yaml(&mut block, metric, item, presentation);
-                let extra_indent = "  ".repeat(depth - 2);
-                for line in block.lines() {
-                    writeln!(yaml, "{extra_indent}{line}").expect("writing to String");
-                }
-            }
+            metric_yaml(yaml, &indent, metric, item, presentation);
         }
+    }
+}
+
+fn clamped_angle_steps(angle_sep: i32, angle_steps: i32) -> i32 {
+    let steps = angle_steps.max(1);
+    if angle_sep > 0 {
+        steps.min((359 / angle_sep).max(1))
+    } else {
+        steps
+    }
+}
+
+fn write_radial_extra(yaml: &mut String, indent: &str, radial: &crate::theme::RadialStyle) {
+    if radial.text_offset != [0, 0] {
+        writeln!(
+            yaml,
+            "{indent}TEXT_OFFSET: [{}, {}]",
+            radial.text_offset[0], radial.text_offset[1]
+        )
+        .expect("writing to String");
+    }
+    if let Some([x1, y1, x2, y2]) = radial.custom_bbox {
+        writeln!(yaml, "{indent}CUSTOM_BBOX: [{x1}, {y1}, {x2}, {y2}]")
+            .expect("writing to String");
+    }
+    if radial.bar_decoration != crate::theme::RadialDecoration::None {
+        writeln!(
+            yaml,
+            "{indent}BAR_DECORATION: \"{}\"",
+            radial.bar_decoration.yaml_name()
+        )
+        .expect("writing to String");
     }
 }
 
@@ -375,16 +419,23 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
         if item.visible
             && let Content::CustomMetric(sensor) = &item.content
         {
+            if sensor.name == "INTERVAL" {
+                continue;
+            }
             by_name.entry(sensor.name.as_str()).or_default().push((item, sensor));
         }
     }
     if by_name.is_empty() {
         return;
     }
-    yaml.push_str("  CUSTOM:\n");
+    let interval = by_name
+        .values()
+        .flatten()
+        .find_map(|(i, _)| i.interval())
+        .unwrap_or(1);
+    writeln!(yaml, "  CUSTOM:\n    INTERVAL: {interval}").expect("writing to String");
     for (name, entries) in by_name {
-        let interval = entries.iter().find_map(|(i, _)| i.interval()).unwrap_or(1);
-        writeln!(yaml, "    {name}:\n      INTERVAL: {interval}").expect("writing to String");
+        writeln!(yaml, "    {name}:").expect("writing to String");
         for (item, sensor) in entries {
             let key = match sensor.presentation {
                 Presentation::Value => "TEXT",
@@ -394,11 +445,14 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
             };
             let rect = item.metric_value_rect(sensor.presentation);
             writeln!(yaml, "      {key}:\n        SHOW: true").expect("writing to String");
-            geometry(yaml, "        ", rect);
             match sensor.presentation {
                 Presentation::Value => {
+                    geometry(yaml, "        ", rect);
                     writeln!(yaml, "        SHOW_UNIT: {}", item.show_unit())
                         .expect("writing to String");
+                    if let Some(min_size) = item.min_size().filter(|&n| n >= 0) {
+                        writeln!(yaml, "        MIN_SIZE: {min_size}").expect("writing to String");
+                    }
                     text_options(
                         yaml,
                         "        ",
@@ -410,21 +464,25 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
                     );
                 }
                 Presentation::Bar => {
+                    geometry(yaml, "        ", rect);
                     let range = item.options.range.unwrap_or((0.0, 100.0));
-                    meter_options(yaml, range, item.color);
+                    meter_options(yaml, "        ", range, item.color);
                     writeln!(yaml, "        BAR_OUTLINE: {}", item.bar_outline())
+                        .expect("writing to String");
+                    writeln!(yaml, "        REVERSE_DIRECTION: {}", item.reverse_direction())
                         .expect("writing to String");
                     writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}")
                         .expect("writing to String");
                 }
                 Presentation::History => {
+                    geometry(yaml, "        ", rect);
                     let (min, max) = item.options.range.unwrap_or((0.0, 100.0));
                     let options = item.history_style();
                     let [r, g, b] = item.color;
                     let [ar, ag, ab] = options.axis_color.unwrap_or(item.color);
                     writeln!(
                         yaml,
-                        "        MIN_VALUE: {min}\n        MAX_VALUE: {max}\n        HISTORY_SIZE: {}\n        AUTOSCALE: {}\n        LINE_COLOR: \"{r}, {g}, {b}\"\n        LINE_WIDTH: {}\n        AXIS: {}\n        AXIS_COLOR: \"{ar}, {ag}, {ab}\"\n        AXIS_FONT_SIZE: {}\n        BACKGROUND_IMAGE: {BACKGROUND}",
+                        "        MIN_VALUE: {min}\n        MAX_VALUE: {max}\n        HISTORY_SIZE: {}\n        AUTOSCALE: {}\n        LINE_COLOR: \"{r}, {g}, {b}\"\n        LINE_WIDTH: {}\n        AXIS: {}\n        AXIS_COLOR: \"{ar}, {ag}, {ab}\"\n        AXIS_FONT_SIZE: {}",
                         options.length,
                         options.autoscale,
                         options.line_width,
@@ -432,6 +490,12 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
                         options.axis_font_size,
                     )
                     .expect("writing to String");
+                    if let Some(axis_font) = item.axis_font() {
+                        writeln!(yaml, "        AXIS_FONT: {axis_font}")
+                            .expect("writing to String");
+                    }
+                    writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}")
+                        .expect("writing to String");
                 }
                 Presentation::Radial => {
                     let center = rect.center();
@@ -443,25 +507,40 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
                     let range = item.options.range.unwrap_or((0.0, 100.0));
                     let [fr, fg, fb] = radial.font_color.unwrap_or(item.color);
                     let font = item_font_size(item, &sensor.sample, radial_text_rect(rect), 23);
+                    let angle_steps = clamped_angle_steps(radial.angle_sep, radial.angle_steps);
                     writeln!(
                         yaml,
                         "        X: {}\n        Y: {}\n        RADIUS: {radius}\n        WIDTH: {width}",
                         center.x, center.y
                     )
                     .expect("writing to String");
-                    meter_options(yaml, range, item.color);
+                    meter_options(yaml, "        ", range, item.color);
                     writeln!(
                         yaml,
-                        "        ANGLE_START: {}\n        ANGLE_END: {}\n        ANGLE_SEP: {}\n        CLOCKWISE: {}\n        SHOW_TEXT: {}\n        SHOW_UNIT: {}\n        FONT: {}\n        FONT_SIZE: {font}\n        FONT_COLOR: \"{fr}, {fg}, {fb}\"\n        BACKGROUND_IMAGE: {BACKGROUND}",
-                        radial.angle_start,
-                        radial.angle_end,
-                        radial.angle_sep,
-                        radial.clockwise,
+                        "        ANGLE_START: {}\n        ANGLE_END: {}\n        ANGLE_STEPS: {angle_steps}\n        ANGLE_SEP: {}\n        CLOCKWISE: {}",
+                        radial.angle_start, radial.angle_end, radial.angle_sep, radial.clockwise
+                    )
+                    .expect("writing to String");
+                    if let Some([r, g, b]) = radial.bar_background {
+                        writeln!(
+                            yaml,
+                            "        DRAW_BAR_BACKGROUND: true\n        BAR_BACKGROUND_COLOR: \"{r}, {g}, {b}\""
+                        )
+                        .expect("writing to String");
+                    } else {
+                        yaml.push_str("        DRAW_BAR_BACKGROUND: false\n");
+                    }
+                    writeln!(
+                        yaml,
+                        "        SHOW_TEXT: {}\n        SHOW_UNIT: {}\n        FONT: {}\n        FONT_SIZE: {font}\n        FONT_COLOR: \"{fr}, {fg}, {fb}\"",
                         radial.show_text,
                         item.show_unit(),
                         item.font().unwrap_or(MONITOR_FONT),
                     )
                     .expect("writing to String");
+                    write_radial_extra(yaml, "        ", &radial);
+                    writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}")
+                        .expect("writing to String");
                 }
             }
         }
@@ -484,32 +563,47 @@ fn write_group(yaml: &mut String, theme: &Theme, group: &str) {
             root.interval = root.interval.or(item.interval());
         }
         let mut channel = &mut root;
-        for &key in &metric.path()[1..] {
+        for (idx, &key) in metric.path()[1..].iter().enumerate() {
             channel = channel.children.entry(key).or_default();
-        }
-        if group == "CPU" {
-            channel.interval = channel.interval.or(item.interval()).or(Some(1));
+            if group == "CPU" && idx == 0 {
+                channel.interval = channel.interval.or(item.interval());
+            }
         }
         channel.meters.push((metric, item, presentation));
     }
-    if root.children.is_empty() {
+    if root.children.is_empty() && root.meters.is_empty() {
         return;
     }
-    if group != "CPU" {
-        root.interval = root.interval.or(Some(1));
+    if group == "CPU" {
+        for child in root.children.values_mut() {
+            child.interval = child.interval.or(Some(1));
+        }
+    } else {
+        let default_interval = if group == "WEATHER" { 300 } else { 1 };
+        root.interval = root.interval.or(Some(default_interval));
     }
     writeln!(yaml, "  {group}:").expect("writing to String");
     root.write(yaml, 1);
 }
 
-fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Presentation) {
+fn metric_yaml(
+    yaml: &mut String,
+    indent: &str,
+    metric: Metric,
+    item: &Item,
+    presentation: Presentation,
+) {
     let key = metric.key(presentation);
+    let prop = format!("{indent}  ");
     let rect = item.metric_value_rect(presentation);
-    writeln!(yaml, "      {key}:\n        SHOW: true").expect("writing to String");
+    writeln!(yaml, "{indent}{key}:\n{prop}SHOW: true").expect("writing to String");
     match presentation {
         Presentation::Value => {
-            geometry(yaml, "        ", rect);
-            writeln!(yaml, "        SHOW_UNIT: {}", item.show_unit()).expect("writing to String");
+            geometry(yaml, &prop, rect);
+            writeln!(yaml, "{prop}SHOW_UNIT: {}", item.show_unit()).expect("writing to String");
+            if let Some(min_size) = item.min_size().filter(|&n| n >= 0) {
+                writeln!(yaml, "{prop}MIN_SIZE: {min_size}").expect("writing to String");
+            }
             let format = match metric {
                 Metric::Date => Some(item.format().unwrap_or("medium")),
                 Metric::Time => Some(item.format().unwrap_or("HH:mm:ss")),
@@ -517,11 +611,11 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
             };
             if let Some(format) = format {
                 let quoted = format.replace('\'', "''");
-                writeln!(yaml, "        FORMAT: '{quoted}'").expect("writing to String");
+                writeln!(yaml, "{prop}FORMAT: '{quoted}'").expect("writing to String");
             }
             text_options(
                 yaml,
-                "        ",
+                &prop,
                 item.font().unwrap_or(MONITOR_FONT),
                 item_font_size(item, metric.fitting_text(), rect, 30),
                 item.color,
@@ -530,26 +624,27 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
             );
         }
         Presentation::Bar => {
-            geometry(yaml, "        ", rect);
-            meter_options(yaml, item.range(metric), item.color);
-            writeln!(yaml, "        BAR_OUTLINE: {}", item.bar_outline())
+            geometry(yaml, &prop, rect);
+            meter_options(yaml, &prop, item.range(metric), item.color);
+            writeln!(yaml, "{prop}BAR_OUTLINE: {}", item.bar_outline()).expect("writing to String");
+            writeln!(yaml, "{prop}REVERSE_DIRECTION: {}", item.reverse_direction())
                 .expect("writing to String");
-            writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
+            writeln!(yaml, "{prop}BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
         }
         Presentation::History => {
-            geometry(yaml, "        ", rect);
+            geometry(yaml, &prop, rect);
             let (min, max) = item.range(metric);
             let options = item.history_style();
             let [r, g, b] = item.color;
             let [ar, ag, ab] = options.axis_color.unwrap_or(item.color);
             writeln!(yaml,
-                "        MIN_VALUE: {min}\n        MAX_VALUE: {max}\n        HISTORY_SIZE: {}\n        AUTOSCALE: {}\n        LINE_COLOR: \"{r}, {g}, {b}\"\n        LINE_WIDTH: {}\n        AXIS: {}\n        AXIS_COLOR: \"{ar}, {ag}, {ab}\"\n        AXIS_FONT_SIZE: {}",
+                "{prop}MIN_VALUE: {min}\n{prop}MAX_VALUE: {max}\n{prop}HISTORY_SIZE: {}\n{prop}AUTOSCALE: {}\n{prop}LINE_COLOR: \"{r}, {g}, {b}\"\n{prop}LINE_WIDTH: {}\n{prop}AXIS: {}\n{prop}AXIS_COLOR: \"{ar}, {ag}, {ab}\"\n{prop}AXIS_FONT_SIZE: {}",
                 options.length, options.autoscale, options.line_width, options.axis_color.is_some(), options.axis_font_size,
             ).expect("writing to String");
             if let Some(axis_font) = item.axis_font() {
-                writeln!(yaml, "        AXIS_FONT: {axis_font}").expect("writing to String");
+                writeln!(yaml, "{prop}AXIS_FONT: {axis_font}").expect("writing to String");
             }
-            writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
+            writeln!(yaml, "{prop}BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
         }
 
         Presentation::Radial => {
@@ -560,31 +655,32 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
                 .width
                 .map_or_else(|| radial_width(rect), |w| w.clamp(1, radius.max(1)));
             let font = item_font_size(item, metric.fitting_text(), radial_text_rect(rect), 23);
+            let angle_steps = clamped_angle_steps(radial.angle_sep, radial.angle_steps);
             writeln!(
                 yaml,
-                "        X: {}\n        Y: {}\n        RADIUS: {radius}\n        WIDTH: {width}",
+                "{prop}X: {}\n{prop}Y: {}\n{prop}RADIUS: {radius}\n{prop}WIDTH: {width}",
                 center.x, center.y
             )
             .expect("writing to String");
-            meter_options(yaml, item.range(metric), item.color);
+            meter_options(yaml, &prop, item.range(metric), item.color);
             writeln!(
                 yaml,
-                "        ANGLE_START: {}\n        ANGLE_END: {}\n        ANGLE_SEP: {}\n        CLOCKWISE: {}",
+                "{prop}ANGLE_START: {}\n{prop}ANGLE_END: {}\n{prop}ANGLE_STEPS: {angle_steps}\n{prop}ANGLE_SEP: {}\n{prop}CLOCKWISE: {}",
                 radial.angle_start, radial.angle_end, radial.angle_sep, radial.clockwise
             )
             .expect("writing to String");
             if let Some([r, g, b]) = radial.bar_background {
                 writeln!(
                     yaml,
-                    "        DRAW_BAR_BACKGROUND: true\n        BAR_BACKGROUND_COLOR: \"{r}, {g}, {b}\""
+                    "{prop}DRAW_BAR_BACKGROUND: true\n{prop}BAR_BACKGROUND_COLOR: \"{r}, {g}, {b}\""
                 )
                 .expect("writing to String");
             } else {
-                yaml.push_str("        DRAW_BAR_BACKGROUND: false\n");
+                writeln!(yaml, "{prop}DRAW_BAR_BACKGROUND: false").expect("writing to String");
             }
             writeln!(
                 yaml,
-                "        SHOW_TEXT: {}\n        SHOW_UNIT: {}",
+                "{prop}SHOW_TEXT: {}\n{prop}SHOW_UNIT: {}",
                 radial.show_text,
                 item.show_unit()
             )
@@ -593,17 +689,19 @@ fn metric_yaml(yaml: &mut String, metric: Metric, item: &Item, presentation: Pre
             let font_name = item.font().unwrap_or(MONITOR_FONT);
             writeln!(
                 yaml,
-                "        FONT: {font_name}\n        FONT_SIZE: {font}\n        FONT_COLOR: \"{r}, {g}, {b}\"\n        BACKGROUND_IMAGE: {BACKGROUND}"
+                "{prop}FONT: {font_name}\n{prop}FONT_SIZE: {font}\n{prop}FONT_COLOR: \"{r}, {g}, {b}\""
             )
             .expect("writing to String");
+            write_radial_extra(yaml, &prop, &radial);
+            writeln!(yaml, "{prop}BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
         }
     }
 }
 
-fn meter_options(yaml: &mut String, (min, max): (f64, f64), [r, g, b]: Color) {
+fn meter_options(yaml: &mut String, indent: &str, (min, max): (f64, f64), [r, g, b]: Color) {
     writeln!(
         yaml,
-        "        MIN_VALUE: {min}\n        MAX_VALUE: {max}\n        BAR_COLOR: \"{r}, {g}, {b}\"",
+        "{indent}MIN_VALUE: {min}\n{indent}MAX_VALUE: {max}\n{indent}BAR_COLOR: \"{r}, {g}, {b}\"",
     )
     .expect("writing to String");
 }
@@ -1115,5 +1213,263 @@ mod tests {
                 }
             )
         );
+    }
+
+    #[test]
+    fn exports_ping_at_stats_root_with_all_presentations() {
+        let mut theme = Theme::default();
+        theme.change_profile(Profile::from_display("5", "landscape").unwrap());
+        theme.place_metric_with_style(
+            Metric::Ping,
+            Presentation::Value,
+            Rect::new(20, 20, 120, 32),
+            [56, 208, 255],
+        );
+        theme.place_metric_with_style(
+            Metric::Ping,
+            Presentation::Bar,
+            Rect::new(20, 60, 120, 24),
+            [56, 208, 255],
+        );
+        theme.place_metric_with_style(
+            Metric::Ping,
+            Presentation::Radial,
+            Rect::new(20, 100, 100, 100),
+            [56, 208, 255],
+        );
+        theme.place_metric_with_style(
+            Metric::Ping,
+            Presentation::History,
+            Rect::new(150, 20, 180, 60),
+            [56, 208, 255],
+        );
+
+        let out = yaml(&theme);
+        assert!(!out.contains("  NET:\n"));
+        let ping = out.split_once("  PING:\n").unwrap().1;
+        assert!(ping.starts_with("    INTERVAL: 1\n"));
+        assert!(ping.contains("\n    TEXT:\n      SHOW: true\n"));
+        assert!(ping.contains("\n    GRAPH:\n      SHOW: true\n"));
+        assert!(ping.contains("\n    RADIAL:\n      SHOW: true\n"));
+        assert!(ping.contains("\n    LINE_GRAPH:\n      SHOW: true\n"));
+        assert!(ping.contains("\n      ANGLE_STEPS: 10\n"));
+    }
+
+    #[test]
+    fn swap_percent_only_supports_graphical_presentations() {
+        let mut theme = Theme::default();
+        let swap = theme.place_metric(Metric::SwapPercent, Point { x: 120, y: 100 });
+        assert_eq!(
+            theme.item(swap).unwrap().content,
+            Content::Metric(Metric::SwapPercent, Presentation::Bar)
+        );
+        assert!(theme.apply_presentation(swap, Presentation::Value).is_err());
+        theme.place_metric_with_style(
+            Metric::SwapPercent,
+            Presentation::Radial,
+            Rect::new(40, 160, 100, 100),
+            [129, 140, 248],
+        );
+        theme.place_metric_with_style(
+            Metric::SwapPercent,
+            Presentation::History,
+            Rect::new(160, 160, 120, 60),
+            [129, 140, 248],
+        );
+
+        let out = yaml(&theme);
+        assert!(out.contains("    SWAP:\n      GRAPH:\n        SHOW: true"));
+        assert!(out.contains("      RADIAL:\n        SHOW: true"));
+        assert!(out.contains("      LINE_GRAPH:\n        SHOW: true"));
+        assert!(!out.contains("PERCENT_TEXT"));
+    }
+
+    #[test]
+    fn exports_custom_sensors_with_group_interval_and_valid_radial_and_history() {
+        use crate::theme::{CustomSensor, ImportedStyle, RadialStyle};
+
+        let mut theme = Theme::default();
+        theme.change_profile(Profile::from_display("5", "landscape").unwrap());
+        let radial = theme.place_custom_metric(
+            CustomSensor {
+                name: "MyPower".into(),
+                presentation: Presentation::Radial,
+                sample: "120 W".into(),
+            },
+            Point { x: 100, y: 100 },
+        );
+        if let Some(item) = theme.item_mut(radial) {
+            item.options.interval = Some(5);
+            item.options.radial = Some(RadialStyle {
+                width: Some(10),
+                angle_start: 135,
+                angle_end: 45,
+                angle_sep: 4,
+                angle_steps: 12,
+                clockwise: true,
+                bar_background: Some([33, 46, 70]),
+                show_text: true,
+                font_color: Some([255, 255, 255]),
+                ..RadialStyle::default()
+            });
+        }
+        let history = theme.place_custom_metric(
+            CustomSensor {
+                name: "MyPower".into(),
+                presentation: Presentation::History,
+                sample: "120 W".into(),
+            },
+            Point { x: 350, y: 100 },
+        );
+        if let Some(item) = theme.item_mut(history) {
+            item.imported = Some(ImportedStyle {
+                axis_font: Some("roboto/Roboto-Bold.ttf".into()),
+                ..ImportedStyle::default()
+            });
+        }
+
+        let out = yaml(&theme);
+        let custom = out.split_once("  CUSTOM:\n").unwrap().1;
+        assert!(custom.starts_with("    INTERVAL: 5\n    MyPower:\n"));
+        assert_eq!(custom.matches("INTERVAL:").count(), 1);
+
+        let radial_block = custom
+            .split_once("      RADIAL:\n")
+            .unwrap()
+            .1
+            .split_once("      LINE_GRAPH:\n")
+            .unwrap()
+            .0;
+        assert_eq!(radial_block.matches("        X:").count(), 1);
+        assert_eq!(radial_block.matches("        Y:").count(), 1);
+        assert_eq!(radial_block.matches("        WIDTH:").count(), 1);
+        assert!(!radial_block.contains("HEIGHT:"));
+        assert!(radial_block.contains("        ANGLE_STEPS: 12\n"));
+        assert!(radial_block.contains("        DRAW_BAR_BACKGROUND: true\n"));
+        assert!(radial_block.contains("        BAR_BACKGROUND_COLOR: \"33, 46, 70\"\n"));
+
+        let hist_block = custom.split_once("      LINE_GRAPH:\n").unwrap().1;
+        assert!(hist_block.contains("        AXIS_FONT: roboto/Roboto-Bold.ttf\n"));
+
+        assert!(theme.set_custom_sensor_name(radial, "INTERVAL").is_err());
+        if let Some(item) = theme.item_mut(radial)
+            && let Content::CustomMetric(sensor) = &mut item.content
+        {
+            sensor.name = "INTERVAL".into();
+        }
+        assert!(issues(&theme).any(|issue| issue.elements == vec![radial]));
+        let filtered = yaml(&theme);
+        assert!(!filtered.contains("    INTERVAL:\n      RADIAL:"));
+    }
+
+    #[test]
+    fn cpu_channel_interval_uses_explicit_interval_from_later_widget() {
+        let mut theme = Theme::default();
+        theme.place_metric(Metric::Cpu, Point { x: 100, y: 80 });
+        let hist = theme.place_metric_with_style(
+            Metric::Cpu,
+            Presentation::History,
+            Rect::new(40, 140, 200, 60),
+            [56, 208, 255],
+        );
+        theme.item_mut(hist).unwrap().options.interval = Some(5);
+
+        let out = yaml(&theme);
+        assert!(out.contains("    PERCENTAGE:\n      INTERVAL: 5\n"));
+    }
+
+    #[test]
+    fn clamps_radial_angle_steps_and_allows_gpu_fps_radial() {
+        use crate::theme::RadialStyle;
+
+        assert_eq!(clamped_angle_steps(0, 0), 1);
+        assert_eq!(clamped_angle_steps(0, 20), 20);
+        assert_eq!(clamped_angle_steps(10, 40), 35);
+        assert_eq!(clamped_angle_steps(359, 5), 1);
+
+        let mut theme = Theme::default();
+        let fps = theme.place_metric(Metric::GpuFps, Point { x: 120, y: 120 });
+        theme.apply_presentation(fps, Presentation::Radial).unwrap();
+        theme.item_mut(fps).unwrap().options.radial = Some(RadialStyle {
+            angle_sep: 20,
+            angle_steps: 25,
+            ..RadialStyle::default()
+        });
+        let out = yaml(&theme);
+        assert!(out.contains("    FPS:\n      RADIAL:\n"));
+        assert!(out.contains("        ANGLE_STEPS: 17\n"));
+    }
+
+    #[test]
+    fn exports_cpu_load_gpu_net_totals_uptime_seconds_and_weather() {
+        let mut theme = Theme::default();
+        theme.change_profile(Profile::from_display("5", "landscape").unwrap());
+        let l1 = theme.place_metric(Metric::CpuLoad1, Point { x: 40, y: 20 });
+        theme.item_mut(l1).unwrap().options.interval = Some(5);
+        theme.place_metric(Metric::CpuLoad5, Point { x: 140, y: 20 });
+        theme.place_metric(Metric::CpuLoad15, Point { x: 240, y: 20 });
+        theme.place_metric(Metric::GpuMemoryTotal, Point { x: 40, y: 60 });
+        let gfreq = theme.place_metric(Metric::GpuFrequency, Point { x: 160, y: 60 });
+        assert!(theme.apply_presentation(gfreq, Presentation::Radial).is_err());
+        theme.place_metric(Metric::EthernetDownloaded, Point { x: 40, y: 100 });
+        theme.place_metric(Metric::EthernetUploaded, Point { x: 160, y: 100 });
+        theme.place_metric(Metric::WifiDownloaded, Point { x: 40, y: 140 });
+        theme.place_metric(Metric::WifiUploaded, Point { x: 160, y: 140 });
+        theme.place_metric(Metric::UptimeSeconds, Point { x: 40, y: 180 });
+        theme.place_metric(Metric::WeatherTemperature, Point { x: 40, y: 220 });
+        theme.place_metric(Metric::WeatherTemperatureFelt, Point { x: 160, y: 220 });
+        theme.place_metric(Metric::WeatherUpdateTime, Point { x: 280, y: 220 });
+        theme.place_metric(Metric::WeatherHumidity, Point { x: 40, y: 260 });
+        theme.place_metric(Metric::WeatherDescription, Point { x: 160, y: 260 });
+
+        let out = yaml(&theme);
+        assert!(out.contains("    LOAD:\n      INTERVAL: 5\n      FIFTEEN:\n"));
+        let load_one = out.split_once("      ONE:\n").unwrap().1.split_once("  GPU:\n").unwrap().0;
+        assert!(!load_one.contains("INTERVAL:"));
+        assert!(out.contains("    MEMORY_TOTAL:\n      TEXT:\n        SHOW: true\n"));
+        assert!(out.contains("    FREQUENCY:\n      TEXT:\n        SHOW: true\n"));
+        assert!(out.contains("      DOWNLOADED:\n        TEXT:\n          SHOW: true\n"));
+        assert!(out.contains("      UPLOADED:\n        TEXT:\n          SHOW: true\n"));
+        assert!(out.contains("    SECONDS:\n      TEXT:\n        SHOW: true\n"));
+        let weather = out.split_once("  WEATHER:\n").unwrap().1;
+        assert!(weather.starts_with("    INTERVAL: 300\n"));
+        assert!(weather.contains("    TEMPERATURE:\n"));
+        assert!(weather.contains("    TEMPERATURE_FELT:\n"));
+        assert!(weather.contains("    UPDATE_TIME:\n"));
+        assert!(weather.contains("    HUMIDITY:\n"));
+        assert!(weather.contains("    WEATHER_DESCRIPTION:\n"));
+    }
+
+    #[test]
+    fn exports_theme_metadata_and_advanced_widget_options() {
+        use crate::theme::{RadialDecoration, RadialStyle};
+
+        let mut theme = Theme::default();
+        theme.set_author(Some("O'Brien"));
+        theme.set_rgb_led(Some([12, 34, 56]));
+        let cpu = theme.place_metric(Metric::Cpu, Point { x: 80, y: 60 });
+        theme.item_mut(cpu).unwrap().options.min_size = Some(4);
+        let ram = theme.place_metric(Metric::Ram, Point { x: 80, y: 120 });
+        theme.apply_presentation(ram, Presentation::Bar).unwrap();
+        theme.item_mut(ram).unwrap().options.reverse_direction = Some(true);
+        let gpu = theme.place_metric(Metric::Gpu, Point { x: 180, y: 180 });
+        theme.apply_presentation(gpu, Presentation::Radial).unwrap();
+        theme.item_mut(gpu).unwrap().options.radial = Some(RadialStyle {
+            angle_steps: 12,
+            angle_sep: 4,
+            text_offset: [3, -2],
+            custom_bbox: Some([2, 4, 70, 72]),
+            bar_decoration: RadialDecoration::Ellipse,
+            ..RadialStyle::default()
+        });
+
+        let out = yaml(&theme);
+        assert!(out.starts_with("author: 'O''Brien'\ndisplay:\n"));
+        assert!(out.contains("  DISPLAY_RGB_LED: \"12, 34, 56\"\n"));
+        assert!(out.contains("        MIN_SIZE: 4\n"));
+        assert!(out.contains("        REVERSE_DIRECTION: true\n"));
+        assert!(out.contains("        TEXT_OFFSET: [3, -2]\n"));
+        assert!(out.contains("        CUSTOM_BBOX: [2, 4, 70, 72]\n"));
+        assert!(out.contains("        BAR_DECORATION: \"Ellipse\"\n"));
     }
 }

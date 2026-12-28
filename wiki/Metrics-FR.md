@@ -2,7 +2,7 @@
 
 [Accueil](Home) · [Premiers pas](Guide-FR) · [Projets et thèmes](Themes-FR) · [Écrans et paramètres](Screens-FR) · [English](Metrics-EN) · **Français** · [Deutsch](Metrics-DE) · [Español](Metrics-ES)
 
-Turing Screen Design inclut **30 mesures intégrées** compatibles avec Turing Smart Screen Python 3.10.0, la gestion des **capteurs personnalisés (`CUSTOM`)** et des **Options avancées** propres à chaque type de bloc.
+Turing Screen Design inclut **42 mesures intégrées** compatibles avec Turing Smart Screen Python 3.10.0, la gestion des **capteurs personnalisés (`CUSTOM`)** et des **Options avancées** propres à chaque type de bloc.
 
 ## Mesures intégrées (30)
 

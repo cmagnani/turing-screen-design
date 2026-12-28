@@ -8,8 +8,8 @@ use yaml_rust2::{Yaml, YamlLoader};
 use crate::i18n::tr;
 use crate::theme::{
     Background, Color, Content, CustomSensor, DEFAULT_FOREGROUND, HistoryStyle, ImageAsset,
-    ImportedStyle, Item, Metric, Presentation, Profile, RadialStyle, Rect, Size, TextAlign, Theme,
-    VerticalAlign, valid_font_path, valid_label,
+    ImportedStyle, Item, Metric, Presentation, Profile, RadialDecoration, RadialStyle, Rect, Size,
+    TextAlign, Theme, VerticalAlign, sanitize_author, valid_font_path, valid_label,
 };
 
 pub struct ImportedTheme {
@@ -123,8 +123,8 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     for metric in Metric::ALL {
         let path = metric.path();
         let sensor = path.iter().fold(stats, |node, key| &node[*key]);
-        let timing = if metric.group() == "CPU" {
-            sensor
+        let timing = if metric.group() == "CPU" && path.len() >= 2 {
+            &stats["CPU"][path[1]]
         } else {
             &stats[metric.group()]
         };
@@ -161,12 +161,37 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
         items.push(item);
         remaining -= 1;
     }
+    for (style, key) in [
+        (Presentation::Value, "TEXT"),
+        (Presentation::History, "LINE_GRAPH"),
+    ] {
+        let legacy_ping = &stats["NET"]["PING"][key];
+        if enabled(legacy_ping)
+            && !items
+                .iter()
+                .any(|item| matches!(item.content, Content::Metric(Metric::Ping, s) if s == style))
+            && let Some(item) = import_measure(
+                legacy_ping,
+                screen,
+                Metric::Ping,
+                style,
+                positive(&stats["NET"], "INTERVAL"),
+            )
+        {
+            items.push(item);
+            remaining -= 1;
+        }
+    }
     if let Some(custom) = stats["CUSTOM"].as_hash() {
+        let group_interval = positive(&stats["CUSTOM"], "INTERVAL");
         for (name_node, node) in custom {
             let Some(name) = name_node.as_str().filter(|n| valid_label(n)) else {
                 continue;
             };
-            let interval = positive(node, "INTERVAL");
+            if name == "INTERVAL" {
+                continue;
+            }
+            let interval = group_interval.or_else(|| positive(node, "INTERVAL"));
             for (style, key) in [
                 (Presentation::Value, "TEXT"),
                 (Presentation::Bar, "GRAPH"),
@@ -193,7 +218,9 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     if background.is_none() && items.is_empty() && skipped > 0 {
         return Err(tr!(NothingImported).into());
     }
-    let theme = Theme::from_project(profile, background, items)?;
+    let mut theme = Theme::from_project(profile, background, items)?;
+    theme.author = root["author"].as_str().and_then(sanitize_author);
+    theme.rgb_led = color(&display["DISPLAY_RGB_LED"]);
     Ok(ImportedTheme {
         theme,
         name: None,
@@ -401,6 +428,17 @@ fn import_measure(
     let show_unit = matches!(presentation, Presentation::Value | Presentation::Radial)
         .then(|| boolean(entry, "SHOW_UNIT"))
         .flatten();
+    let min_size = (presentation == Presentation::Value)
+        .then(|| {
+            entry["MIN_SIZE"]
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .filter(|&v| (0..=64).contains(&v))
+        })
+        .flatten();
+    let reverse_direction = (presentation == Presentation::Bar)
+        .then(|| boolean(entry, "REVERSE_DIRECTION"))
+        .flatten();
     let font_name = font_path(entry, "FONT");
     let axis_font = (presentation == Presentation::History)
         .then(|| font_path(entry, "AXIS_FONT"))
@@ -410,12 +448,19 @@ fn import_measure(
         angle_start: integer(entry, "ANGLE_START", 0),
         angle_end: integer(entry, "ANGLE_END", 360),
         angle_sep: integer(entry, "ANGLE_SEP", 0).clamp(0, 359),
+        angle_steps: positive(entry, "ANGLE_STEPS").unwrap_or(10),
         clockwise: boolean(entry, "CLOCKWISE").unwrap_or(true),
         bar_background: boolean(entry, "DRAW_BAR_BACKGROUND")
             .unwrap_or(false)
             .then(|| self::color(&entry["BAR_BACKGROUND_COLOR"]).unwrap_or([0, 0, 0])),
         show_text: boolean(entry, "SHOW_TEXT").unwrap_or(false),
         font_color: self::color(&entry["FONT_COLOR"]),
+        custom_bbox: int_quad(&entry["CUSTOM_BBOX"]),
+        text_offset: int_pair(&entry["TEXT_OFFSET"]).unwrap_or([0, 0]),
+        bar_decoration: entry["BAR_DECORATION"]
+            .as_str()
+            .map(RadialDecoration::from_name)
+            .unwrap_or_default(),
     });
     let format = entry["FORMAT"]
         .as_str()
@@ -435,11 +480,38 @@ fn import_measure(
             alignment: alignment(entry),
             vertical_alignment: vertical_alignment(entry),
             show_unit,
+            min_size,
+            reverse_direction,
             font: font_name,
             axis_font,
             radial,
         }),
     ))
+}
+
+fn int_pair(node: &Yaml) -> Option<[i32; 2]> {
+    let items = node.as_vec()?;
+    if items.len() != 2 {
+        return None;
+    }
+    let x = i32::try_from(items[0].as_i64()?).ok()?.clamp(-500, 500);
+    let y = i32::try_from(items[1].as_i64()?).ok()?.clamp(-500, 500);
+    Some([x, y])
+}
+
+fn int_quad(node: &Yaml) -> Option<[i32; 4]> {
+    let items = node.as_vec()?;
+    if items.len() != 4 {
+        return None;
+    }
+    let x1 = i32::try_from(items[0].as_i64()?).ok()?;
+    let y1 = i32::try_from(items[1].as_i64()?).ok()?;
+    let x2 = i32::try_from(items[2].as_i64()?).ok()?;
+    let y2 = i32::try_from(items[3].as_i64()?).ok()?;
+    if [x1, y1, x2, y2] == [0, 0, 0, 0] || x1 < 0 || y1 < 0 || x2 <= x1 || y2 <= y1 {
+        return None;
+    }
+    Some([x1, y1, x2, y2])
 }
 
 fn alignment(entry: &Yaml) -> TextAlign {
@@ -1076,16 +1148,34 @@ STATS:
   MEMORY:
     INTERVAL: 2
     SWAP:
-      PERCENT_TEXT:
+      GRAPH:
         SHOW: true
         X: 100
         Y: 100
         WIDTH: 80
-        HEIGHT: 24
-        FONT_SIZE: 16
+        HEIGHT: 12
+  PING:
+    INTERVAL: 4
+    TEXT:
+      SHOW: true
+      X: 100
+      Y: 140
+      WIDTH: 80
+      HEIGHT: 20
+      FONT_SIZE: 12
+    RADIAL:
+      SHOW: true
+      X: 240
+      Y: 180
+      RADIUS: 30
+      WIDTH: 6
+      ANGLE_START: 120
+      ANGLE_END: 60
+      ANGLE_STEPS: 12
+      ANGLE_SEP: 4
   CUSTOM:
+    INTERVAL: 3
     MyPower:
-      INTERVAL: 3
       TEXT:
         SHOW: true
         X: 200
@@ -1107,10 +1197,236 @@ STATS:
             .theme
             .items
             .iter()
-            .any(|i| matches!(i.content, Content::Metric(Metric::SwapPercent, Presentation::Value))));
+            .any(|i| matches!(i.content, Content::Metric(Metric::SwapPercent, Presentation::Bar))));
+        assert!(imported
+            .theme
+            .items
+            .iter()
+            .any(|i| matches!(i.content, Content::Metric(Metric::Ping, Presentation::Value))));
+        let ping_radial = imported
+            .theme
+            .items
+            .iter()
+            .find(|i| matches!(i.content, Content::Metric(Metric::Ping, Presentation::Radial)))
+            .unwrap();
+        assert_eq!(ping_radial.radial_style().angle_steps, 12);
+        let exported = crate::export::yaml(&imported.theme);
+        assert!(exported.contains("ANGLE_STEPS: 12"));
         assert!(imported.theme.items.iter().any(|i| matches!(
             &i.content,
             Content::CustomMetric(s) if s.name == "MyPower" && s.presentation == Presentation::Value
         )));
+        let custom_item = imported
+            .theme
+            .items
+            .iter()
+            .find(|i| matches!(&i.content, Content::CustomMetric(s) if s.name == "MyPower"))
+            .unwrap();
+        assert_eq!(custom_item.interval(), Some(3));
+
+        let legacy_yaml = r#"
+display:
+  DISPLAY_SIZE: 3.5"
+  DISPLAY_ORIENTATION: landscape
+STATS:
+  NET:
+    INTERVAL: 2
+    PING:
+      TEXT:
+        SHOW: true
+        X: 10
+        Y: 10
+        WIDTH: 80
+        HEIGHT: 20
+        FONT_SIZE: 12
+"#;
+        let legacy_docs = YamlLoader::load_from_str(legacy_yaml).unwrap();
+        let legacy_imported = convert(&legacy_docs[0], dir.path()).unwrap();
+        assert_eq!(legacy_imported.skipped, 0);
+        let legacy_ping = legacy_imported
+            .theme
+            .items
+            .iter()
+            .find(|i| matches!(i.content, Content::Metric(Metric::Ping, Presentation::Value)))
+            .unwrap();
+        assert_eq!(legacy_ping.interval(), Some(2));
+    }
+
+    #[test]
+    fn imports_and_round_trips_metadata_new_metrics_and_widget_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let yaml = r#"
+author: "@alice"
+display:
+  DISPLAY_SIZE: 3.5"
+  DISPLAY_ORIENTATION: landscape
+  DISPLAY_RGB_LED: "10, 20, 30"
+STATS:
+  CPU:
+    LOAD:
+      INTERVAL: 7
+      ONE:
+        TEXT:
+          SHOW: true
+          X: 10
+          Y: 10
+          WIDTH: 80
+          HEIGHT: 20
+          MIN_SIZE: 4
+          FONT_SIZE: 12
+    PERCENTAGE:
+      INTERVAL: 2
+      RADIAL:
+        SHOW: true
+        X: 120
+        Y: 120
+        RADIUS: 40
+        WIDTH: 8
+        ANGLE_START: 135
+        ANGLE_END: 45
+        ANGLE_STEPS: 12
+        ANGLE_SEP: 5
+        TEXT_OFFSET: [4, -3]
+        CUSTOM_BBOX: [2, 4, 78, 76]
+        BAR_DECORATION: "Ellipse"
+  GPU:
+    INTERVAL: 3
+    MEMORY_TOTAL:
+      TEXT:
+        SHOW: true
+        X: 10
+        Y: 40
+        WIDTH: 80
+        HEIGHT: 20
+    FREQUENCY:
+      GRAPH:
+        SHOW: true
+        X: 10
+        Y: 70
+        WIDTH: 120
+        HEIGHT: 12
+        REVERSE_DIRECTION: true
+  NET:
+    INTERVAL: 2
+    ETH:
+      DOWNLOADED:
+        TEXT:
+          SHOW: true
+          X: 10
+          Y: 100
+          WIDTH: 80
+          HEIGHT: 20
+      UPLOADED:
+        TEXT:
+          SHOW: true
+          X: 10
+          Y: 130
+          WIDTH: 80
+          HEIGHT: 20
+    WLO:
+      DOWNLOADED:
+        TEXT:
+          SHOW: true
+          X: 10
+          Y: 160
+          WIDTH: 80
+          HEIGHT: 20
+      UPLOADED:
+        TEXT:
+          SHOW: true
+          X: 10
+          Y: 190
+          WIDTH: 80
+          HEIGHT: 20
+  UPTIME:
+    INTERVAL: 5
+    SECONDS:
+      TEXT:
+        SHOW: true
+        X: 10
+        Y: 220
+        WIDTH: 80
+        HEIGHT: 20
+  WEATHER:
+    INTERVAL: 300
+    TEMPERATURE:
+      TEXT:
+        SHOW: true
+        X: 200
+        Y: 10
+        WIDTH: 80
+        HEIGHT: 20
+    TEMPERATURE_FELT:
+      TEXT:
+        SHOW: true
+        X: 200
+        Y: 40
+        WIDTH: 80
+        HEIGHT: 20
+    UPDATE_TIME:
+      TEXT:
+        SHOW: true
+        X: 200
+        Y: 70
+        WIDTH: 80
+        HEIGHT: 20
+    HUMIDITY:
+      TEXT:
+        SHOW: true
+        X: 200
+        Y: 100
+        WIDTH: 80
+        HEIGHT: 20
+    WEATHER_DESCRIPTION:
+      TEXT:
+        SHOW: true
+        X: 200
+        Y: 130
+        WIDTH: 120
+        HEIGHT: 20
+"#;
+        let docs = YamlLoader::load_from_str(yaml).unwrap();
+        let imported = convert(&docs[0], dir.path()).unwrap();
+        assert_eq!(imported.skipped, 0);
+        assert_eq!(imported.theme.author.as_deref(), Some("@alice"));
+        assert_eq!(imported.theme.rgb_led, Some([10, 20, 30]));
+        let load_one = imported
+            .theme
+            .items
+            .iter()
+            .find(|i| matches!(i.content, Content::Metric(Metric::CpuLoad1, Presentation::Value)))
+            .unwrap();
+        assert_eq!(load_one.interval(), Some(7));
+        assert_eq!(load_one.min_size(), Some(4));
+
+        let radial = imported
+            .theme
+            .items
+            .iter()
+            .find(|i| matches!(i.content, Content::Metric(Metric::Cpu, Presentation::Radial)))
+            .unwrap();
+        let r = radial.radial_style();
+        assert_eq!(r.text_offset, [4, -3]);
+        assert_eq!(r.custom_bbox, Some([2, 4, 78, 76]));
+        assert_eq!(r.bar_decoration, RadialDecoration::Ellipse);
+
+        let gpu_freq = imported
+            .theme
+            .items
+            .iter()
+            .find(|i| matches!(i.content, Content::Metric(Metric::GpuFrequency, Presentation::Bar)))
+            .unwrap();
+        assert!(gpu_freq.reverse_direction());
+
+        let exported = crate::export::yaml(&imported.theme);
+        assert!(exported.contains("author: '@alice'\n"));
+        assert!(exported.contains("DISPLAY_RGB_LED: \"10, 20, 30\"\n"));
+        assert!(exported.contains("    LOAD:\n      INTERVAL: 7\n      ONE:\n"));
+        assert!(exported.contains("MIN_SIZE: 4\n"));
+        assert!(exported.contains("REVERSE_DIRECTION: true\n"));
+        assert!(exported.contains("TEXT_OFFSET: [4, -3]\n"));
+        assert!(exported.contains("CUSTOM_BBOX: [2, 4, 78, 76]\n"));
+        assert!(exported.contains("BAR_DECORATION: \"Ellipse\"\n"));
+        assert!(exported.contains("  WEATHER:\n    INTERVAL: 300\n"));
     }
 }

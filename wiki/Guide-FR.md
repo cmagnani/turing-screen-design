@@ -20,10 +20,11 @@ La barre supérieure s’organise en ruban repliable de 10 onglets (**Fichier**,
 
 ### Démarrer rapidement à partir d’un modèle
 
-Ouvre **Fichier → Modèles…** pour partir de l’un des 5 modèles prêts à l’emploi (tous validés sans alerte d’export) :
+Ouvre **Fichier → Modèles…** pour partir de l’un des 6 modèles prêts à l’emploi (tous validés sans alerte d’export) :
 
 - **Compact Moderne (3,5″ portrait)** : fond dégradé, cartes arrondies et horloge.
 - **Bureau Sombre (3,5″ paysage)** : jauges 270° CPU/GPU avec barres RAM/Disque.
+- **Moniteur Complet Moderne (3,5″ paysage)** : tableau Bento complet : jauges et courbes CPU/GPU, RAM/Swap, Disque, Ethernet et horloge.
 - **Tableau de bord (5″ paysage)** : courbes historiques, températures, VRAM, réseau et horloge.
 - **Cadran Circulaire (2,1″ / 2,8″ rond)** : jauge centrale adaptée aux écrans ronds.
 - **Bandeau Panoramique (9,2″ paysage)** : bandeau large inscrit dans 1920 × 462 px.
@@ -32,7 +33,7 @@ Ouvre **Fichier → Modèles…** pour partir de l’un des 5 modèles prêts à
 
 1. Ouvre **Affichage → Écran** pour choisir la [taille et l’orientation de l’écran](Screens-FR). La barre de titre affiche la résolution active en pixels.
 2. Dépose un PNG ou un JPEG sur le canevas, ou clique sur **Fond** dans **Accueil** ou **Essentiels** pour ouvrir une image. Dans **Affichage → Style du fond**, choisis un fond **Uni**, **Dégradé linéaire** (avec angle) ou **Dégradé radial**, et règle **Assombrir (%)** ou **Flou (px)** pour améliorer la lisibilité.
-3. Clique sur une tuile pour insérer le bloc au centre du canevas, ou glisse-la à l’endroit souhaité. **Essentiels** regroupe les mesures courantes, **Texte** et **Ajouter image** (calques PNG, JPEG et SVG) ; les onglets **CPU et GPU**, **Mémoire et disque**, **Réseau** et **Date et heure** donnent accès aux **30 mesures intégrées** et au **Capteur personnalisé** (`CUSTOM`). Voir [Mesures et options](Metrics-FR) pour la référence complète.
+3. Clique sur une tuile pour insérer le bloc au centre du canevas, ou glisse-la à l’endroit souhaité. **Essentiels** regroupe les mesures courantes, **Texte** et **Ajouter image** (calques PNG, JPEG et SVG) ; les onglets **CPU et GPU**, **Mémoire et disque**, **Réseau** et **Date et heure** donnent accès aux **42 mesures intégrées** et au **Capteur personnalisé** (`CUSTOM`). Voir [Mesures et options](Metrics-FR) pour la référence complète.
 4. Utilise l’onglet **Dessin** pour insérer des **Formes** vectorielles (**Carré**, **Rond**, **Ligne**) avec **Rempli**, **Épaisseur (px)** (1 à 64 px), **Opacité (%)**, **Arrondi (px)**, 12 pastilles de couleur ou une couleur RVB personnalisée, ainsi que des calques **Ajouter image**.
 5. Sélectionne un bloc (ou plusieurs simultanément pour l’édition groupée) afin de le personnaliser dans **Réglages du bloc** à droite :
    - **Texte du libellé** : modifie le texte directement et valide avec **Appliquer** (tu peux aussi déposer un fichier `.txt` UTF-8 sur le canevas pour créer un libellé, ou sur un libellé existant pour remplacer son texte).
@@ -43,7 +44,6 @@ Ouvre **Fichier → Modèles…** pour partir de l’un des 5 modèles prêts à
    - **Couleur**, **Palette du fond** et **Pipette** : choisis n’importe quelle couleur RVB, clique sur l’une des 5 couleurs dominantes extraites automatiquement du fond, ou active la pipette pour prélever une couleur sur le canevas (**Échap** annule).
    - **Afficher le fond du bloc** et **Afficher le libellé** : active ou masque ces éléments lorsqu’ils sont pris en charge.
    - **Options avancées** : déplie cette section pour les réglages fins par bloc (unité, intervalle, bornes min/max, contour et couleur de piste de barre, format d’horloge, angles/épaisseur/sens radial, points d’historique/échelle auto/axes, etc. — voir [Mesures et options](Metrics-FR)).
-6. Tu peux aussi déplier **Glisser les styles et couleurs** sous **Réglages du bloc** pour déposer directement un style ou une pastille de couleur sur un bloc.
 
 ![Panneau Réglages du bloc pour une mesure sélectionnée](images/guide-block-settings.png)
 

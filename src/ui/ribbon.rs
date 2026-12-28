@@ -265,14 +265,16 @@ impl Ribbon {
                 [
                     (
                         Message::RibbonProcessor,
-                        &[Cpu, CpuFrequency, CpuTemperature, CpuFan],
+                        &[Cpu, CpuLoad1, CpuLoad5, CpuLoad15, CpuFrequency, CpuTemperature, CpuFan],
                     ),
                     (
                         Message::RibbonGraphics,
                         &[
                             Gpu,
                             GpuMemoryUsed,
+                            GpuMemoryTotal,
                             GpuMemoryPercent,
+                            GpuFrequency,
                             GpuTemperature,
                             GpuFan,
                             GpuFps,
@@ -292,9 +294,6 @@ impl Ribbon {
                             RamFree,
                             RamTotal,
                             SwapPercent,
-                            SwapUsed,
-                            SwapFree,
-                            SwapTotal,
                         ],
                     ),
                     (
@@ -309,9 +308,12 @@ impl Ribbon {
                 [
                     (
                         Message::RibbonEthernet,
-                        &[EthernetDownload, EthernetUpload, Ping],
+                        &[EthernetDownload, EthernetDownloaded, EthernetUpload, EthernetUploaded, Ping],
                     ),
-                    (Message::RibbonWifi, &[WifiDownload, WifiUpload]),
+                    (
+                        Message::RibbonWifi,
+                        &[WifiDownload, WifiDownloaded, WifiUpload, WifiUploaded],
+                    ),
                 ],
             ),
             (
@@ -319,7 +321,7 @@ impl Ribbon {
                 Message::DateAndTime,
                 [
                     (Message::RibbonClock, &[Date, Time]),
-                    (Message::RibbonSystem, &[Uptime]),
+                    (Message::RibbonSystem, &[Uptime, UptimeSeconds]),
                 ],
             ),
         ];
@@ -328,6 +330,17 @@ impl Ribbon {
                 let mut g = groups
                     .map(|(caption, blocks)| metrics(editor, caption, blocks))
                     .to_vec();
+                g.push(metrics(
+                    editor,
+                    Message::RibbonWeather,
+                    &[
+                        WeatherTemperature,
+                        WeatherTemperatureFelt,
+                        WeatherHumidity,
+                        WeatherDescription,
+                        WeatherUpdateTime,
+                    ],
+                ));
                 let custom = gtk::Box::new(gtk::Orientation::Horizontal, 5);
                 custom.append(&custom_metric_tile(editor));
                 g.push(group(tr!(CustomSensor), &custom));

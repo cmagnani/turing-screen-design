@@ -2,7 +2,7 @@
 
 [Home](Home) · [Getting started](Guide-EN) · [Projects and themes](Themes-EN) · [Displays and settings](Screens-EN) · **English** · [Français](Metrics-FR) · [Deutsch](Metrics-DE) · [Español](Metrics-ES)
 
-Turing Screen Design includes **30 built-in metrics** matching Turing Smart Screen Python 3.10.0, support for **custom sensors (`CUSTOM`)**, and per-block **Advanced options**.
+Turing Screen Design includes **42 built-in metrics** matching Turing Smart Screen Python 3.10.0, support for **custom sensors (`CUSTOM`)**, and per-block **Advanced options**.
 
 ## Built-in metrics (30)
 

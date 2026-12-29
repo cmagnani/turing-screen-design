@@ -27,8 +27,11 @@ pub struct Issue {
     pub elements: Vec<Element>,
 }
 
+/// Collects export validation issues for visible items and overlaps in a theme.
+/// - `theme`: theme to validate before exporting.
 pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
     let mut issues: Vec<Issue> = Vec::new();
+    // Report an issue when nothing visible would be exported.
     if !theme.has_visible_content() {
         issues.push(Issue {
             message: tr!(EmptyExport).into(),
@@ -39,10 +42,13 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
     let mut slots = HashMap::new();
     let mut custom_slots = HashMap::new();
     for item in &theme.items {
+        // Ignore hidden items during duplicate and name checks.
         if !item.visible {
             continue;
         }
+        // Validate custom sensor names and duplicate custom sensor slots.
         if let Content::CustomMetric(sensor) = &item.content {
+            // Reject the reserved `INTERVAL` key used as a YAML group setting.
             if sensor.name == "INTERVAL" {
                 issues.push(Issue {
                     message: tr!(LayerNameLength).into(),
@@ -53,7 +59,9 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
             let (first, issue_index) = custom_slots
                 .entry((sensor.name.as_str(), sensor.presentation))
                 .or_insert((item.element(), None));
+            // Group duplicate custom sensors that share the same name and presentation.
             if *first != item.element() {
+                // Choice: record one issue per slot and append every duplicate element to it.
                 let index = *issue_index.get_or_insert_with(|| {
                     issues.push(Issue {
                         message: tr!(DuplicateExportMetric, item = item.name()),
@@ -65,13 +73,16 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
             }
             continue;
         }
+        // Skip non-metric items since only metrics compete for export slots.
         let Content::Metric(metric, presentation) = item.content else {
             continue;
         };
         let (first, issue_index) = slots
             .entry((metric.path(), metric.key(presentation)))
             .or_insert((item.element(), None));
+        // Group duplicate built-in metrics that map to the same YAML path and key.
         if *first != item.element() {
+            // Choice: record one issue per slot and append every duplicate element to it.
             let index = *issue_index.get_or_insert_with(|| {
                 issues.push(Issue {
                     message: tr!(DuplicateExportMetric, item = item.name()),
@@ -83,6 +94,7 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
         }
     }
     for item in &theme.items {
+        // Flag visible items whose bounds fall outside the screen area.
         if item.visible && !theme.profile.is_visible(item.rect) {
             issues.push(Issue {
                 message: tr!(ItemOutsideVisibleArea, item = item.name()),
@@ -90,6 +102,7 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
             });
         }
     }
+    // Choice: append pairwise overlap issues after per-item validation issues.
     issues
         .into_iter()
         .chain(theme.overlaps().map(|(first, second)| Issue {
@@ -102,15 +115,21 @@ pub fn issues(theme: &Theme) -> impl Iterator<Item = Issue> {
         }))
 }
 
+/// Exports a theme package with rendered assets, YAML manifest, and optional preview.
+/// - `theme`: theme to render and serialize.
+/// - `destination`: parent directory where the export folder will be created.
+/// - `project_name`: optional preferred folder name and saved project name.
 pub fn export(
     theme: &Theme,
     destination: &Path,
     project_name: Option<&str>,
 ) -> io::Result<PathBuf> {
+    // Abort early with the first validation issue if the theme cannot be exported.
     if let Some(issue) = issues(theme).next() {
         return Err(io::Error::other(issue.message));
     }
 
+    // Choice: stage all files in a hidden temporary directory before moving atomically.
     let staging = tempfile::Builder::new()
         .prefix(".turing-design-")
         .tempdir_in(destination)?;
@@ -124,6 +143,7 @@ pub fn export(
         .write_to_png(&mut background)
         .map_err(io::Error::other)?;
     let mut snapshot_project = Project::imported(theme.clone());
+    // Store the sanitized project name inside the embedded snapshot when valid.
     if let Some(name) = valid_export_name(project_name) {
         snapshot_project.set_name(Some(name.to_owned()));
     }
@@ -141,8 +161,10 @@ pub fn export(
     fs::write(staging.path().join(EDITABLE_PROJECT), snapshot.as_bytes())?;
     fs::write(staging.path().join("theme.yaml"), yaml)?;
     // Generate preview.png without altering the three editable-export checksums above.
+    // Ignore preview rendering failures because the preview image is optional.
     if let Ok(preview_surface) = draw_preview_surface(theme, crate::metric::Scenario::Load) {
         let mut preview_png = Vec::new();
+        // Write preview.png only when PNG encoding succeeds.
         if preview_surface.write_to_png(&mut preview_png).is_ok() {
             let _ = fs::write(staging.path().join("preview.png"), preview_png);
         }
@@ -151,8 +173,11 @@ pub fn export(
     move_export_dir(staging.path(), destination, project_name)
 }
 
+/// Validates and trims an optional export directory name.
+/// - `name`: optional candidate name to check.
 fn valid_export_name(name: Option<&str>) -> Option<&str> {
     let trimmed = name?.trim();
+    // Choice: cap names at 100 chars and reject dotfiles, path separators, and control chars.
     if trimmed.is_empty()
         || trimmed.chars().count() > 100
         || trimmed.starts_with('.')
@@ -165,6 +190,10 @@ fn valid_export_name(name: Option<&str>) -> Option<&str> {
     Some(trimmed)
 }
 
+/// Moves the staged export directory to a unique destination folder name.
+/// - `staging`: temporary directory containing the finished export files.
+/// - `destination`: parent directory that receives the final export folder.
+/// - `project_name`: optional preferred name used to pick the target directory.
 fn move_export_dir(
     staging: &Path,
     destination: &Path,
@@ -176,6 +205,7 @@ fn move_export_dir(
         .to_string_lossy()
         .trim_start_matches('.')
         .to_owned();
+    // Fall back to the unhidden staging directory name when no valid project name is given.
     let Some(base) = valid_export_name(project_name) else {
         let theme_dir = destination.join(fallback_name);
         gio::File::for_path(staging)
@@ -192,12 +222,14 @@ fn move_export_dir(
     let suffix = fallback_name
         .strip_prefix("turing-design-")
         .unwrap_or(&fallback_name);
+    // Choice: try the base name, numeric suffixes `2..=999`, then the temp suffix.
     let candidates = std::iter::once(base.to_owned())
         .chain((2..=999).map(|n| format!("{base}-{n}")))
         .chain(std::iter::once(format!("{base}-{suffix}")));
 
     for candidate in candidates {
         let theme_dir = destination.join(candidate);
+        // Skip existing entries, including broken symlinks, before attempting a move.
         if fs::symlink_metadata(&theme_dir).is_ok() {
             continue;
         }
@@ -207,8 +239,11 @@ fn move_export_dir(
             gio::Cancellable::NONE,
             None,
         ) {
+            // Return the final directory path once the move succeeds.
             Ok(()) => return Ok(theme_dir),
+            // Retry with the next candidate if another entry appeared concurrently.
             Err(error) if error.matches(gio::IOErrorEnum::Exists) => continue,
+            // Surface any non-collision filesystem error.
             Err(error) => return Err(io::Error::other(error)),
         }
     }
@@ -218,17 +253,23 @@ fn move_export_dir(
     ))
 }
 
+/// Checks whether a path points to the embedded editable project inside an export folder.
+/// - `path`: filesystem path to inspect.
 pub fn is_exported_project(path: &Path) -> bool {
+    // Require the expected editable snapshot filename.
     if path.file_name() != Some(OsStr::new(EDITABLE_PROJECT)) {
         return false;
     }
+    // Reject paths without a containing directory.
     let Some(parent) = path.parent() else {
         return false;
     };
     let manifest = parent.join("theme.yaml");
+    // Ensure `theme.yaml` exists as a regular file and is not a symlink.
     if !fs::symlink_metadata(&manifest).is_ok_and(|metadata| metadata.is_file()) {
         return false;
     }
+    // Choice: cap manifest reads at 2 MiB to avoid loading oversized files.
     const MAX_YAML_BYTES: u64 = 2 * 1024 * 1024;
     let mut source = String::new();
     File::open(&manifest)
@@ -238,23 +279,28 @@ pub fn is_exported_project(path: &Path) -> bool {
         && source.contains(PROJECT_COMMENT)
 }
 
+/// Restores an editable project from an exported directory if all checksums match.
+/// - `source`: contents of `theme.yaml` containing the trailing checksum comment.
+/// - `directory`: export directory holding `background.png` and `theme.turing-project`.
 pub fn restore_editable_project(source: &str, directory: &Path) -> Option<Project> {
     let (yaml, comment) = source.rsplit_once(PROJECT_COMMENT)?;
     let mut checksums = comment.split_ascii_whitespace();
     let (yaml_checksum, image_checksum, project_checksum) =
         (checksums.next()?, checksums.next()?, checksums.next()?);
+    // Reject trailing tokens or a mismatched YAML manifest checksum.
     if checksums.next().is_some() || sha256(yaml.as_bytes()) != yaml_checksum {
         return None;
     }
     let image = directory.join(BACKGROUND);
     let project = directory.join(EDITABLE_PROJECT);
+    // Verify both companion asset files exist as regular files.
     if ![&image, &project]
         .iter()
         .all(|asset| fs::symlink_metadata(asset).is_ok_and(|metadata| metadata.is_file()))
     {
         return None;
     }
-    // Larger than any RGB PNG produced at the supported screen resolutions.
+    // Choice: cap reads at 16 MiB, larger than any RGB PNG produced at supported resolutions.
     const MAX_IMAGE: u64 = 16 * 1024 * 1024;
     let mut background = Vec::new();
     File::open(image)
@@ -262,16 +308,20 @@ pub fn restore_editable_project(source: &str, directory: &Path) -> Option<Projec
         .take(MAX_IMAGE + 1)
         .read_to_end(&mut background)
         .ok()?;
+    // Reject oversized background images or a mismatched image checksum.
     if background.len() as u64 > MAX_IMAGE || sha256(&background) != image_checksum {
         return None;
     }
     Project::open_with_checksum(&project, Some(project_checksum)).ok()
 }
 
+/// Serializes a theme into a `theme.yaml` manifest string without checksum comments.
+/// - `theme`: theme to serialize.
 pub(crate) fn yaml(theme: &Theme) -> String {
     let profile = theme.profile;
     let size = profile.size();
     let mut yaml = String::new();
+    // Emit the author field only when a non-blank author name is set.
     if let Some(author) = theme.author.as_deref().filter(|s| !s.trim().is_empty()) {
         let quoted = author.replace('\'', "''");
         writeln!(yaml, "author: '{quoted}'").expect("writing to String");
@@ -283,6 +333,7 @@ pub(crate) fn yaml(theme: &Theme) -> String {
         profile.orientation(),
     )
     .expect("writing to String");
+    // Emit the optional RGB LED color when configured.
     if let Some([r, g, b]) = theme.rgb_led {
         writeln!(yaml, "  DISPLAY_RGB_LED: \"{r}, {g}, {b}\"").expect("writing to String");
     }
@@ -292,16 +343,19 @@ pub(crate) fn yaml(theme: &Theme) -> String {
         size.width, size.height
     )
     .expect("writing to String");
+    // Return early when there are no items to serialize.
     if theme.items.is_empty() {
         return yaml;
     }
 
     let mut has_text = false;
     for (index, item) in theme.items.iter().enumerate() {
+        // Omit hidden items from the exported YAML.
         if !item.visible {
             continue;
         }
         let (text, rect, color, max_font, font) = match &item.content {
+            // Choice: cap standalone label preferred font size at `28`.
             Content::Label(text) => (
                 text.as_str(),
                 item.rect,
@@ -309,7 +363,9 @@ pub(crate) fn yaml(theme: &Theme) -> String {
                 item.preferred_font(28),
                 item.font().unwrap_or(MONITOR_FONT),
             ),
+            // Skip metric labels when hidden or unavailable.
             Content::Metric(..) if !item.has_metric_label() || !item.show_metric_label => continue,
+            // Choice: cap built-in metric label font size at `14`.
             Content::Metric(metric, _) => (
                 item.metric_label_text().unwrap_or(metric.label()),
                 item.metric_label_rect(),
@@ -317,9 +373,11 @@ pub(crate) fn yaml(theme: &Theme) -> String {
                 14,
                 item.font().unwrap_or(MONITOR_FONT),
             ),
+            // Skip custom metric labels when hidden or unavailable.
             Content::CustomMetric(_) if !item.has_metric_label() || !item.show_metric_label => {
                 continue;
             }
+            // Choice: cap custom metric label font size at `14`.
             Content::CustomMetric(sensor) => (
                 item.metric_label_text().unwrap_or(sensor.name.as_str()),
                 item.metric_label_rect(),
@@ -327,8 +385,10 @@ pub(crate) fn yaml(theme: &Theme) -> String {
                 14,
                 item.font().unwrap_or(MONITOR_FONT),
             ),
+            // Shapes and images are baked into `background.png` instead of `static_text`.
             Content::Shape(..) | Content::Image { .. } => continue,
         };
+        // Lazily emit the `static_text` header before the first exported label.
         if !has_text {
             yaml.push_str("static_text:\n");
             has_text = true;
@@ -346,6 +406,7 @@ pub(crate) fn yaml(theme: &Theme) -> String {
             item.vertical_alignment(),
         );
     }
+    // Emit the `STATS` section only when at least one metric item is visible.
     if theme.items.iter().any(|item| {
         item.visible && matches!(item.content, Content::Metric(..) | Content::CustomMetric(_))
     }) {
@@ -366,8 +427,12 @@ struct Channel<'a> {
 }
 
 impl Channel<'_> {
+    /// Recursively writes this channel's interval, child groups, and metrics as YAML.
+    /// - `yaml`: output buffer receiving the serialized YAML lines.
+    /// - `depth`: nesting depth used to compute indentation.
     fn write(&self, yaml: &mut String, depth: usize) {
         let indent = "  ".repeat(depth + 1);
+        // Emit the polling interval before nested channels and meters.
         if let Some(interval) = self.interval {
             writeln!(yaml, "{indent}INTERVAL: {interval}").expect("writing to String");
         }
@@ -381,16 +446,27 @@ impl Channel<'_> {
     }
 }
 
+/// Clamps radial angle steps so stepped ticks fit within a 359-degree arc.
+/// - `angle_sep`: angular separation in degrees between ticks.
+/// - `angle_steps`: requested number of angular steps.
 fn clamped_angle_steps(angle_sep: i32, angle_steps: i32) -> i32 {
+    // Choice: keep at least one step so the radial gauge stays valid.
     let steps = angle_steps.max(1);
+    // Cap steps when positive separation is requested so the arc stays under 360 degrees.
     if angle_sep > 0 {
         steps.min((359 / angle_sep).max(1))
+    // Leave steps unconstrained when there is no gap between ticks.
     } else {
         steps
     }
 }
 
+/// Writes optional radial styling overrides such as offset, bounding box, and decoration.
+/// - `yaml`: output buffer receiving the YAML properties.
+/// - `indent`: leading whitespace prefix for each property line.
+/// - `radial`: radial style configuration to inspect.
 fn write_radial_extra(yaml: &mut String, indent: &str, radial: &crate::theme::RadialStyle) {
+    // Omit the default zero text offset.
     if radial.text_offset != [0, 0] {
         writeln!(
             yaml,
@@ -399,10 +475,12 @@ fn write_radial_extra(yaml: &mut String, indent: &str, radial: &crate::theme::Ra
         )
         .expect("writing to String");
     }
+    // Emit the custom bounding box when explicitly configured.
     if let Some([x1, y1, x2, y2]) = radial.custom_bbox {
         writeln!(yaml, "{indent}CUSTOM_BBOX: [{x1}, {y1}, {x2}, {y2}]")
             .expect("writing to String");
     }
+    // Emit the bar decoration only when one is enabled.
     if radial.bar_decoration != crate::theme::RadialDecoration::None {
         writeln!(
             yaml,
@@ -413,21 +491,28 @@ fn write_radial_extra(yaml: &mut String, indent: &str, radial: &crate::theme::Ra
     }
 }
 
+/// Writes the `STATS.CUSTOM` section for all visible custom sensor items.
+/// - `yaml`: output buffer receiving the serialized YAML section.
+/// - `theme`: theme supplying the custom sensor items.
 fn write_custom_group(yaml: &mut String, theme: &Theme) {
     let mut by_name: BTreeMap<&str, Vec<(&Item, &crate::theme::CustomSensor)>> = BTreeMap::new();
     for item in &theme.items {
+        // Collect visible custom sensors grouped by sensor name.
         if item.visible
             && let Content::CustomMetric(sensor) = &item.content
         {
+            // Skip the reserved `INTERVAL` name so it cannot collide with the group key.
             if sensor.name == "INTERVAL" {
                 continue;
             }
             by_name.entry(sensor.name.as_str()).or_default().push((item, sensor));
         }
     }
+    // Omit the `CUSTOM` section when no valid custom sensors are visible.
     if by_name.is_empty() {
         return;
     }
+    // Choice: use the first configured custom sensor interval, defaulting to `1` second.
     let interval = by_name
         .values()
         .flatten()
@@ -438,21 +523,28 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
         writeln!(yaml, "    {name}:").expect("writing to String");
         for (item, sensor) in entries {
             let key = match sensor.presentation {
+                // Map value displays to the `TEXT` YAML key.
                 Presentation::Value => "TEXT",
+                // Map bar meters to the `GRAPH` YAML key.
                 Presentation::Bar => "GRAPH",
+                // Map radial gauges to the `RADIAL` YAML key.
                 Presentation::Radial => "RADIAL",
+                // Map history charts to the `LINE_GRAPH` YAML key.
                 Presentation::History => "LINE_GRAPH",
             };
             let rect = item.metric_value_rect(sensor.presentation);
             writeln!(yaml, "      {key}:\n        SHOW: true").expect("writing to String");
             match sensor.presentation {
+                // Serialize text readout properties and font styling.
                 Presentation::Value => {
                     geometry(yaml, "        ", rect);
                     writeln!(yaml, "        SHOW_UNIT: {}", item.show_unit())
                         .expect("writing to String");
+                    // Emit `MIN_SIZE` only when a non-negative minimum is set.
                     if let Some(min_size) = item.min_size().filter(|&n| n >= 0) {
                         writeln!(yaml, "        MIN_SIZE: {min_size}").expect("writing to String");
                     }
+                    // Choice: cap custom value font size at `30`.
                     text_options(
                         yaml,
                         "        ",
@@ -463,8 +555,10 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
                         item.vertical_alignment(),
                     );
                 }
+                // Serialize linear bar geometry, range, and appearance.
                 Presentation::Bar => {
                     geometry(yaml, "        ", rect);
+                    // Choice: default custom sensor range to `(0.0, 100.0)` when unset.
                     let range = item.options.range.unwrap_or((0.0, 100.0));
                     meter_options(yaml, "        ", range, item.color);
                     writeln!(yaml, "        BAR_OUTLINE: {}", item.bar_outline())
@@ -474,8 +568,10 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
                     writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}")
                         .expect("writing to String");
                 }
+                // Serialize line graph bounds, styling, and optional axis font.
                 Presentation::History => {
                     geometry(yaml, "        ", rect);
+                    // Choice: default custom sensor range to `(0.0, 100.0)` when unset.
                     let (min, max) = item.options.range.unwrap_or((0.0, 100.0));
                     let options = item.history_style();
                     let [r, g, b] = item.color;
@@ -490,6 +586,7 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
                         options.axis_font_size,
                     )
                     .expect("writing to String");
+                    // Emit `AXIS_FONT` only when a custom axis font is configured.
                     if let Some(axis_font) = item.axis_font() {
                         writeln!(yaml, "        AXIS_FONT: {axis_font}")
                             .expect("writing to String");
@@ -497,15 +594,19 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
                     writeln!(yaml, "        BACKGROUND_IMAGE: {BACKGROUND}")
                         .expect("writing to String");
                 }
+                // Serialize radial gauge geometry, angles, colors, and text options.
                 Presentation::Radial => {
                     let center = rect.center();
                     let radius = rect.size.width / 2;
                     let radial = item.radial_style();
+                    // Choice: clamp custom radial thickness between `1` and the radius.
                     let width = radial
                         .width
                         .map_or_else(|| radial_width(rect), |w| w.clamp(1, radius.max(1)));
+                    // Choice: default custom sensor range to `(0.0, 100.0)` when unset.
                     let range = item.options.range.unwrap_or((0.0, 100.0));
                     let [fr, fg, fb] = radial.font_color.unwrap_or(item.color);
+                    // Choice: cap radial center text font size at `23`.
                     let font = item_font_size(item, &sensor.sample, radial_text_rect(rect), 23);
                     let angle_steps = clamped_angle_steps(radial.angle_sep, radial.angle_steps);
                     writeln!(
@@ -521,12 +622,14 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
                         radial.angle_start, radial.angle_end, radial.angle_sep, radial.clockwise
                     )
                     .expect("writing to String");
+                    // Enable the radial track background only when a color is set.
                     if let Some([r, g, b]) = radial.bar_background {
                         writeln!(
                             yaml,
                             "        DRAW_BAR_BACKGROUND: true\n        BAR_BACKGROUND_COLOR: \"{r}, {g}, {b}\""
                         )
                         .expect("writing to String");
+                    // Explicitly disable the radial track background otherwise.
                     } else {
                         yaml.push_str("        DRAW_BAR_BACKGROUND: false\n");
                     }
@@ -547,37 +650,49 @@ fn write_custom_group(yaml: &mut String, theme: &Theme) {
     }
 }
 
+/// Writes a single built-in `STATS` group tree for all visible items in that group.
+/// - `yaml`: output buffer receiving the serialized YAML section.
+/// - `theme`: theme supplying the metric items.
+/// - `group`: metric group name to collect and emit.
 fn write_group(yaml: &mut String, theme: &Theme, group: &str) {
     let mut root = Channel::default();
     for item in &theme.items {
+        // Ignore hidden items when building the group tree.
         if !item.visible {
             continue;
         }
+        // Skip non-metric items and custom sensors handled elsewhere.
         let Content::Metric(metric, presentation) = item.content else {
             continue;
         };
+        // Process only metrics belonging to the requested group.
         if metric.group() != group {
             continue;
         }
+        // Choice: store a single interval at the root for non-`CPU` groups.
         if group != "CPU" {
             root.interval = root.interval.or(item.interval());
         }
         let mut channel = &mut root;
         for (idx, &key) in metric.path()[1..].iter().enumerate() {
             channel = channel.children.entry(key).or_default();
+            // Choice: store per-subcategory intervals for `CPU` metrics.
             if group == "CPU" && idx == 0 {
                 channel.interval = channel.interval.or(item.interval());
             }
         }
         channel.meters.push((metric, item, presentation));
     }
+    // Omit empty groups from the `STATS` section.
     if root.children.is_empty() && root.meters.is_empty() {
         return;
     }
+    // Default each `CPU` subcategory interval to `1` second.
     if group == "CPU" {
         for child in root.children.values_mut() {
             child.interval = child.interval.or(Some(1));
         }
+    // Choice: default `WEATHER` polling to `300` seconds and other groups to `1` second.
     } else {
         let default_interval = if group == "WEATHER" { 300 } else { 1 };
         root.interval = root.interval.or(Some(default_interval));
@@ -586,6 +701,12 @@ fn write_group(yaml: &mut String, theme: &Theme, group: &str) {
     root.write(yaml, 1);
 }
 
+/// Writes the YAML configuration block for a single built-in metric presentation.
+/// - `yaml`: output buffer receiving the serialized YAML block.
+/// - `indent`: leading whitespace prefix for the metric key.
+/// - `metric`: built-in metric definition being serialized.
+/// - `item`: theme item holding geometry and style settings.
+/// - `presentation`: display style to emit for the metric.
 fn metric_yaml(
     yaml: &mut String,
     indent: &str,
@@ -598,21 +719,28 @@ fn metric_yaml(
     let rect = item.metric_value_rect(presentation);
     writeln!(yaml, "{indent}{key}:\n{prop}SHOW: true").expect("writing to String");
     match presentation {
+        // Serialize text readout properties, optional format, and font styling.
         Presentation::Value => {
             geometry(yaml, &prop, rect);
             writeln!(yaml, "{prop}SHOW_UNIT: {}", item.show_unit()).expect("writing to String");
+            // Emit `MIN_SIZE` only when a non-negative minimum is set.
             if let Some(min_size) = item.min_size().filter(|&n| n >= 0) {
                 writeln!(yaml, "{prop}MIN_SIZE: {min_size}").expect("writing to String");
             }
             let format = match metric {
+                // Default date formatting to `"medium"` when unset.
                 Metric::Date => Some(item.format().unwrap_or("medium")),
+                // Default time formatting to `"HH:mm:ss"` when unset.
                 Metric::Time => Some(item.format().unwrap_or("HH:mm:ss")),
+                // Other metrics do not use a `FORMAT` property.
                 _ => None,
             };
+            // Escape single quotes before emitting the YAML `FORMAT` string.
             if let Some(format) = format {
                 let quoted = format.replace('\'', "''");
                 writeln!(yaml, "{prop}FORMAT: '{quoted}'").expect("writing to String");
             }
+            // Choice: cap built-in metric value font size at `30`.
             text_options(
                 yaml,
                 &prop,
@@ -623,6 +751,7 @@ fn metric_yaml(
                 item.vertical_alignment(),
             );
         }
+        // Serialize linear bar geometry, range, and appearance.
         Presentation::Bar => {
             geometry(yaml, &prop, rect);
             meter_options(yaml, &prop, item.range(metric), item.color);
@@ -631,6 +760,7 @@ fn metric_yaml(
                 .expect("writing to String");
             writeln!(yaml, "{prop}BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
         }
+        // Serialize line graph bounds, styling, and optional axis font.
         Presentation::History => {
             geometry(yaml, &prop, rect);
             let (min, max) = item.range(metric);
@@ -641,19 +771,23 @@ fn metric_yaml(
                 "{prop}MIN_VALUE: {min}\n{prop}MAX_VALUE: {max}\n{prop}HISTORY_SIZE: {}\n{prop}AUTOSCALE: {}\n{prop}LINE_COLOR: \"{r}, {g}, {b}\"\n{prop}LINE_WIDTH: {}\n{prop}AXIS: {}\n{prop}AXIS_COLOR: \"{ar}, {ag}, {ab}\"\n{prop}AXIS_FONT_SIZE: {}",
                 options.length, options.autoscale, options.line_width, options.axis_color.is_some(), options.axis_font_size,
             ).expect("writing to String");
+            // Emit `AXIS_FONT` only when a custom axis font is configured.
             if let Some(axis_font) = item.axis_font() {
                 writeln!(yaml, "{prop}AXIS_FONT: {axis_font}").expect("writing to String");
             }
             writeln!(yaml, "{prop}BACKGROUND_IMAGE: {BACKGROUND}").expect("writing to String");
         }
 
+        // Serialize radial gauge geometry, angles, colors, and text options.
         Presentation::Radial => {
             let center = rect.center();
             let radius = rect.size.width / 2;
             let radial = item.radial_style();
+            // Choice: clamp custom radial thickness between `1` and the radius.
             let width = radial
                 .width
                 .map_or_else(|| radial_width(rect), |w| w.clamp(1, radius.max(1)));
+            // Choice: cap radial center text font size at `23`.
             let font = item_font_size(item, metric.fitting_text(), radial_text_rect(rect), 23);
             let angle_steps = clamped_angle_steps(radial.angle_sep, radial.angle_steps);
             writeln!(
@@ -669,12 +803,14 @@ fn metric_yaml(
                 radial.angle_start, radial.angle_end, radial.angle_sep, radial.clockwise
             )
             .expect("writing to String");
+            // Enable the radial track background only when a color is set.
             if let Some([r, g, b]) = radial.bar_background {
                 writeln!(
                     yaml,
                     "{prop}DRAW_BAR_BACKGROUND: true\n{prop}BAR_BACKGROUND_COLOR: \"{r}, {g}, {b}\""
                 )
                 .expect("writing to String");
+            // Explicitly disable the radial track background otherwise.
             } else {
                 writeln!(yaml, "{prop}DRAW_BAR_BACKGROUND: false").expect("writing to String");
             }
@@ -698,6 +834,11 @@ fn metric_yaml(
     }
 }
 
+/// Writes numeric range bounds and bar color properties for meter widgets.
+/// - `yaml`: output buffer receiving the YAML properties.
+/// - `indent`: leading whitespace prefix for each property line.
+/// - `(min, max)`: minimum and maximum metric values.
+/// - `[r, g, b]`: RGB color components for the meter bar.
 fn meter_options(yaml: &mut String, indent: &str, (min, max): (f64, f64), [r, g, b]: Color) {
     writeln!(
         yaml,
@@ -706,6 +847,10 @@ fn meter_options(yaml: &mut String, indent: &str, (min, max): (f64, f64), [r, g,
     .expect("writing to String");
 }
 
+/// Writes position and size properties for a rectangular widget.
+/// - `yaml`: output buffer receiving the YAML properties.
+/// - `indent`: leading whitespace prefix for each property line.
+/// - `rect`: rectangle providing `X`, `Y`, `WIDTH`, and `HEIGHT`.
 fn geometry(yaml: &mut String, indent: &str, rect: Rect) {
     writeln!(
         yaml,
@@ -715,6 +860,14 @@ fn geometry(yaml: &mut String, indent: &str, rect: Rect) {
     .expect("writing to String");
 }
 
+/// Writes font, color, background, and alignment properties for text widgets.
+/// - `yaml`: output buffer receiving the YAML properties.
+/// - `indent`: leading whitespace prefix for each property line.
+/// - `font`: font family or name used to render the text.
+/// - `size`: font size in points.
+/// - `[r, g, b]`: RGB color components for the text.
+/// - `alignment`: horizontal text alignment.
+/// - `vertical`: vertical text alignment used to compute the anchor.
 fn text_options(
     yaml: &mut String,
     indent: &str,

@@ -58,6 +58,12 @@ pub const ALL: &[Template] = &[
     },
 ];
 
+/// Draws a filled rounded rectangle card onto the theme canvas.
+/// - `theme`: theme to append the card shape to.
+/// - `rect`: position and size of the card.
+/// - `color`: RGB fill color as `[u8; 3]`.
+/// - `alpha`: opacity of the fill (`0..=255`).
+/// - `radius`: corner radius in pixels.
 fn card(theme: &mut Theme, rect: Rect, color: [u8; 3], alpha: u8, radius: i32) {
     let el = theme.place_shape(
         Shape::Square,
@@ -70,11 +76,20 @@ fn card(theme: &mut Theme, rect: Rect, color: [u8; 3], alpha: u8, radius: i32) {
             corner_radius: radius,
         },
     );
+    // Assign the requested bounds because shape placement centers on default dimensions.
     if let Some(item) = theme.item_mut(el) {
         item.rect = rect;
     }
 }
 
+/// Places a metric element with explicit background and label visibility.
+/// - `theme`: theme to append the metric element to.
+/// - `metric`: metric kind to display.
+/// - `presentation`: visual style such as value, bar, radial, or history.
+/// - `rect`: position and size of the metric element.
+/// - `color`: RGB foreground color as `[u8; 3]`.
+/// - `show_bg`: whether to draw the element's built-in background.
+/// - `show_label`: whether to display the metric's built-in label.
 fn place_metric_box(
     theme: &mut Theme,
     metric: Metric,
@@ -85,6 +100,7 @@ fn place_metric_box(
     show_label: bool,
 ) -> crate::theme::Element {
     let el = theme.place_metric_with_style(metric, presentation, rect, color);
+    // Apply background and label visibility flags when the new element exists.
     if let Some(item) = theme.item_mut(el) {
         item.show_background = show_bg;
         item.show_metric_label = show_label;
@@ -92,6 +108,11 @@ fn place_metric_box(
     el
 }
 
+/// Places a static text label with the given bounds and color.
+/// - `theme`: theme to append the label element to.
+/// - `text`: label text to display.
+/// - `rect`: position and size of the label box.
+/// - `color`: RGB text color as `[u8; 3]`.
 fn place_text_box(
     theme: &mut Theme,
     text: &str,
@@ -100,12 +121,21 @@ fn place_text_box(
 ) -> crate::theme::Element {
     let el = theme.place_label(text.into(), rect.center());
     let _ = theme.apply_color(el, color);
+    // Override the default placed bounds with the caller's exact rectangle.
     if let Some(item) = theme.item_mut(el) {
         item.rect = rect;
     }
     el
 }
 
+/// Draws a filled rounded card with a thin 1-pixel border overlay.
+/// - `theme`: theme to append the card and border shapes to.
+/// - `rect`: position and size of the card.
+/// - `fill`: RGB fill color as `[u8; 3]`.
+/// - `alpha`: opacity of the fill (`0..=255`).
+/// - `border`: RGB stroke color of the border as `[u8; 3]`.
+/// - `border_alpha`: opacity of the border stroke (`0..=255`).
+/// - `radius`: corner radius in pixels shared by fill and border.
 fn bordered_card(
     theme: &mut Theme,
     rect: Rect,
@@ -115,6 +145,7 @@ fn bordered_card(
     border_alpha: u8,
     radius: i32,
 ) {
+    // Choice: layer a separate unfilled shape so fill and border can use independent alphas.
     card(theme, rect, fill, alpha, radius);
     let el = theme.place_shape(
         Shape::Square,
@@ -127,11 +158,18 @@ fn bordered_card(
             corner_radius: radius,
         },
     );
+    // Match the border shape bounds to the filled card rectangle.
     if let Some(item) = theme.item_mut(el) {
         item.rect = rect;
     }
 }
 
+/// Draws a straight accent line shape within the given rectangle.
+/// - `theme`: theme to append the line shape to.
+/// - `rect`: bounding box defining the line orientation and span.
+/// - `color`: RGB stroke color as `[u8; 3]`.
+/// - `alpha`: opacity of the line stroke (`0..=255`).
+/// - `line_width`: stroke thickness in pixels.
 fn accent_line(theme: &mut Theme, rect: Rect, color: [u8; 3], alpha: u8, line_width: i32) {
     let el = theme.place_shape(
         Shape::Line,
@@ -144,11 +182,20 @@ fn accent_line(theme: &mut Theme, rect: Rect, color: [u8; 3], alpha: u8, line_wi
             corner_radius: 0,
         },
     );
+    // Override the default placed bounds so the line matches the caller's rectangle.
     if let Some(item) = theme.item_mut(el) {
         item.rect = rect;
     }
 }
 
+/// Places a vertically centered text label with custom font and alignment.
+/// - `theme`: theme to append the label element to.
+/// - `text`: label text to display.
+/// - `rect`: position and size of the label box.
+/// - `color`: RGB text color as `[u8; 3]`.
+/// - `font`: relative font asset path to apply.
+/// - `size`: font size in points or pixels.
+/// - `align`: horizontal text alignment inside `rect`.
 fn styled_label(
     theme: &mut Theme,
     text: &str,
@@ -159,15 +206,26 @@ fn styled_label(
     align: TextAlign,
 ) -> crate::theme::Element {
     let el = place_text_box(theme, text, rect, color);
+    // Apply custom typography and alignment when the label item exists.
     if let Some(item) = theme.item_mut(el) {
         item.font = Some(font.to_owned());
         item.font_size = Some(size);
         item.alignment = Some(align);
+        // Choice: vertically center labels so paired rows align cleanly.
         item.vertical_alignment = Some(VerticalAlign::Middle);
     }
     el
 }
 
+/// Places a transparent, label-less metric with custom font and alignment.
+/// - `theme`: theme to append the metric element to.
+/// - `metric`: metric kind to display.
+/// - `presentation`: visual style for the metric.
+/// - `rect`: position and size of the metric element.
+/// - `color`: RGB foreground color as `[u8; 3]`.
+/// - `font`: relative font asset path to apply.
+/// - `size`: font size in points or pixels.
+/// - `align`: horizontal text alignment inside `rect`.
 #[allow(clippy::too_many_arguments)]
 fn styled_metric(
     theme: &mut Theme,
@@ -179,16 +237,25 @@ fn styled_metric(
     size: i32,
     align: TextAlign,
 ) -> crate::theme::Element {
+    // Choice: hide built-in background and label so cards control framing and labels explicitly.
     let el = place_metric_box(theme, metric, presentation, rect, color, false, false);
+    // Apply custom typography and alignment when the metric item exists.
     if let Some(item) = theme.item_mut(el) {
         item.font = Some(font.to_owned());
         item.font_size = Some(size);
         item.alignment = Some(align);
+        // Choice: vertically center metrics so values line up with adjacent labels.
         item.vertical_alignment = Some(VerticalAlign::Middle);
     }
     el
 }
 
+/// Places a flat progress bar metric with a custom track color and no outline.
+/// - `theme`: theme to append the bar element to.
+/// - `metric`: metric kind rendered as a bar.
+/// - `rect`: position and size of the bar.
+/// - `color`: RGB fill color for the active value as `[u8; 3]`.
+/// - `track`: RGB background color for the unfilled track as `[u8; 3]`.
 fn styled_bar(
     theme: &mut Theme,
     metric: Metric,
@@ -197,16 +264,20 @@ fn styled_bar(
     track: [u8; 3],
 ) -> crate::theme::Element {
     let el = place_metric_box(theme, metric, Presentation::Bar, rect, color, false, false);
+    // Apply flat bar styling when the bar item exists.
     if let Some(item) = theme.item_mut(el) {
+        // Choice: remove the outline in favor of a solid track color for a cleaner flat look.
         item.options.bar_outline = false;
         item.options.bar_track_color = Some(track);
     }
     el
 }
 
+/// Builds the compact 3.5-inch portrait template with stacked metric cards.
 fn compact_portrait() -> Theme {
     let mut theme = Theme::default();
     theme.change_profile(Profile::from_display("3.5", "portrait").unwrap());
+    // Choice: use a diagonal dark gradient to give stacked translucent cards subtle depth.
     theme.set_backdrop_fill(BackdropFill::LinearGradient {
         start: [14, 22, 42],
         end: [28, 18, 48],
@@ -232,9 +303,11 @@ fn compact_portrait() -> Theme {
     theme
 }
 
+/// Builds the 3.5-inch landscape desk template with dual CPU/GPU radial gauges.
 fn desk_landscape() -> Theme {
     let mut theme = Theme::default();
     theme.change_profile(Profile::from_display("3.5", "landscape").unwrap());
+    // Choice: use a radial vignette backdrop to spotlight the paired gauge cards.
     theme.set_backdrop_fill(BackdropFill::RadialGradient {
         inner: [24, 38, 64],
         outer: [10, 14, 24],
@@ -242,7 +315,9 @@ fn desk_landscape() -> Theme {
     card(&mut theme, Rect::new(14, 14, 218, 178), [26, 38, 60], 200, 16);
     card(&mut theme, Rect::new(248, 14, 218, 178), [26, 38, 60], 200, 16);
     let cpu = place_metric_box(&mut theme, Metric::Cpu, Presentation::Radial, Rect::new(48, 28, 150, 132), [56, 217, 245], false, false);
+    // Configure a 270-degree open arc gauge when the CPU radial element exists.
     if let Some(item) = theme.item_mut(cpu) {
+        // Choice: sweep clockwise from 135° to 45° to leave a bottom gap like a classic dial.
         item.options.radial = Some(RadialStyle {
             width: Some(12),
             angle_start: 135,
@@ -258,6 +333,7 @@ fn desk_landscape() -> Theme {
     }
     place_text_box(&mut theme, "CPU", Rect::new(82, 160, 82, 22), [154, 184, 255]);
     let gpu = place_metric_box(&mut theme, Metric::Gpu, Presentation::Radial, Rect::new(282, 28, 150, 132), [119, 227, 189], false, false);
+    // Mirror the CPU radial arc style onto the GPU gauge when it exists.
     if let Some(item) = theme.item_mut(gpu) {
         item.options.radial = Some(RadialStyle {
             width: Some(12),
@@ -282,6 +358,7 @@ fn desk_landscape() -> Theme {
     theme
 }
 
+/// Builds the 3.5-inch landscape modern monitor template with header, CPU/GPU, and bottom cards.
 fn modern_monitor_landscape() -> Theme {
     const FONT_MONO_BOLD: &str = "jetbrains-mono/JetBrainsMono-Bold.ttf";
     const FONT_MONO_REG: &str = "jetbrains-mono/JetBrainsMono-Regular.ttf";
@@ -333,10 +410,12 @@ fn modern_monitor_landscape() -> Theme {
     styled_label(&mut theme, "UP", Rect::new(110, 16, 24, 20), TEXT_MUTED, FONT_MONO_BOLD, 9, TextAlign::Left);
     styled_metric(&mut theme, Metric::Uptime, Presentation::Value, Rect::new(134, 14, 150, 24), [186, 204, 230], FONT_MONO_REG, 10, TextAlign::Left);
     let date = styled_metric(&mut theme, Metric::Date, Presentation::Value, Rect::new(294, 14, 84, 24), [160, 186, 224], FONT_MONO_REG, 11, TextAlign::Center);
+    // Override the date display format when the element exists.
     if let Some(item) = theme.item_mut(date) {
         item.options.format = Some("dd/MM/yyyy".to_owned());
     }
     let time = styled_metric(&mut theme, Metric::Time, Presentation::Value, Rect::new(382, 12, 84, 28), CYAN, FONT_MONO_BOLD, 14, TextAlign::Right);
+    // Use a 24-hour clock format with seconds when the element exists.
     if let Some(item) = theme.item_mut(time) {
         item.options.format = Some("HH:mm:ss".to_owned());
     }
@@ -349,6 +428,7 @@ fn modern_monitor_landscape() -> Theme {
     styled_label(&mut theme, "CPU", Rect::new(18, 58, 42, 18), CYAN, FONT_SANS_BOLD, 12, TextAlign::Left);
     styled_metric(&mut theme, Metric::CpuFrequency, Presentation::Value, Rect::new(136, 57, 92, 20), [168, 224, 255], FONT_MONO_BOLD, 11, TextAlign::Right);
     let cpu_radial = styled_metric(&mut theme, Metric::Cpu, Presentation::Radial, Rect::new(16, 79, 86, 86), CYAN, FONT_MONO_BOLD, 16, TextAlign::Center);
+    // Apply the shared compact radial dial style when the CPU gauge exists.
     if let Some(item) = theme.item_mut(cpu_radial) {
         item.options.radial = Some(radial_style);
     }
@@ -359,7 +439,9 @@ fn modern_monitor_landscape() -> Theme {
     styled_metric(&mut theme, Metric::CpuFan, Presentation::Value, Rect::new(150, 124, 78, 20), [220, 232, 248], FONT_MONO_BOLD, 12, TextAlign::Right);
     styled_bar(&mut theme, Metric::CpuFan, Rect::new(104, 144, 132, 20), [120, 198, 240], TRACK);
     let cpu_hist = styled_metric(&mut theme, Metric::Cpu, Presentation::History, Rect::new(18, 170, 208, 30), CYAN, FONT_MONO_REG, 8, TextAlign::Left);
+    // Configure the CPU sparkline with a fixed scale when the element exists.
     if let Some(item) = theme.item_mut(cpu_hist) {
+        // Choice: keep autoscale off for percentage metrics so height reflects true utilization.
         item.options.history = Some(HistoryStyle {
             length: 40,
             autoscale: false,
@@ -377,6 +459,7 @@ fn modern_monitor_landscape() -> Theme {
     styled_label(&mut theme, "GPU", Rect::new(254, 58, 42, 18), EMERALD, FONT_SANS_BOLD, 12, TextAlign::Left);
     styled_metric(&mut theme, Metric::GpuFps, Presentation::Value, Rect::new(372, 57, 92, 20), [145, 240, 205], FONT_MONO_BOLD, 11, TextAlign::Right);
     let gpu_radial = styled_metric(&mut theme, Metric::Gpu, Presentation::Radial, Rect::new(252, 79, 86, 86), EMERALD, FONT_MONO_BOLD, 16, TextAlign::Center);
+    // Apply the shared compact radial dial style when the GPU gauge exists.
     if let Some(item) = theme.item_mut(gpu_radial) {
         item.options.radial = Some(radial_style);
     }
@@ -388,7 +471,9 @@ fn modern_monitor_landscape() -> Theme {
     styled_metric(&mut theme, Metric::GpuMemoryUsed, Presentation::Value, Rect::new(386, 122, 78, 20), TEAL, FONT_MONO_BOLD, 11, TextAlign::Right);
     styled_bar(&mut theme, Metric::GpuMemoryPercent, Rect::new(340, 144, 132, 20), TEAL, TRACK);
     let gpu_hist = styled_metric(&mut theme, Metric::Gpu, Presentation::History, Rect::new(254, 170, 208, 30), EMERALD, FONT_MONO_REG, 8, TextAlign::Left);
+    // Configure the GPU sparkline with a fixed scale when the element exists.
     if let Some(item) = theme.item_mut(gpu_hist) {
+        // Choice: keep autoscale off so GPU load compares directly to the CPU sparkline.
         item.options.history = Some(HistoryStyle {
             length: 40,
             autoscale: false,
@@ -433,7 +518,9 @@ fn modern_monitor_landscape() -> Theme {
     styled_label(&mut theme, "UL", Rect::new(328, 266, 28, 20), [244, 114, 182], FONT_MONO_BOLD, 9, TextAlign::Left);
     styled_metric(&mut theme, Metric::EthernetUpload, Presentation::Value, Rect::new(360, 266, 104, 20), TEXT_PRIMARY, FONT_MONO_BOLD, 11, TextAlign::Right);
     let net_hist = styled_metric(&mut theme, Metric::EthernetDownload, Presentation::History, Rect::new(328, 287, 136, 20), SKY, FONT_MONO_REG, 8, TextAlign::Left);
+    // Configure the download sparkline with autoscaling when the element exists.
     if let Some(item) = theme.item_mut(net_hist) {
+        // Choice: enable autoscale because network throughput has no fixed upper bound.
         item.options.history = Some(HistoryStyle {
             length: 30,
             autoscale: true,
@@ -446,6 +533,7 @@ fn modern_monitor_landscape() -> Theme {
     theme
 }
 
+/// Builds the 5-inch landscape dashboard template with history charts and summary footer.
 fn dashboard_landscape() -> Theme {
     let mut theme = Theme::default();
     theme.change_profile(Profile::from_display("5", "landscape").unwrap());
@@ -462,7 +550,9 @@ fn dashboard_landscape() -> Theme {
     place_metric_box(&mut theme, Metric::Cpu, Presentation::Value, Rect::new(32, 108, 170, 44), [96, 180, 255], false, true);
     place_metric_box(&mut theme, Metric::CpuTemperature, Presentation::Value, Rect::new(212, 108, 164, 44), [255, 168, 96], false, true);
     let cpu_hist = place_metric_box(&mut theme, Metric::Cpu, Presentation::History, Rect::new(32, 162, 344, 92), [96, 180, 255], false, false);
+    // Configure the CPU history graph with labeled axes when the element exists.
     if let Some(item) = theme.item_mut(cpu_hist) {
+        // Choice: disable autoscale and show 50 samples for a readable 0–100% chart.
         item.options.history = Some(HistoryStyle {
             length: 50,
             autoscale: false,
@@ -476,6 +566,7 @@ fn dashboard_landscape() -> Theme {
     place_metric_box(&mut theme, Metric::Gpu, Presentation::Value, Rect::new(424, 108, 170, 44), [119, 227, 189], false, true);
     place_metric_box(&mut theme, Metric::GpuTemperature, Presentation::Value, Rect::new(604, 108, 164, 44), [255, 168, 96], false, true);
     let gpu_hist = place_metric_box(&mut theme, Metric::Gpu, Presentation::History, Rect::new(424, 162, 344, 92), [119, 227, 189], false, false);
+    // Mirror the CPU history graph configuration onto the GPU chart when it exists.
     if let Some(item) = theme.item_mut(gpu_hist) {
         item.options.history = Some(HistoryStyle {
             length: 50,
@@ -497,15 +588,19 @@ fn dashboard_landscape() -> Theme {
     theme
 }
 
+/// Builds the 2.1-inch round display template centered on a CPU radial dial.
 fn circular_dial() -> Theme {
     let mut theme = Theme::default();
     theme.change_profile(Profile::from_display("2.1", "portrait").unwrap());
+    // Choice: use a radial gradient backdrop centered behind the circular dial.
     theme.set_backdrop_fill(BackdropFill::RadialGradient {
         inner: [24, 40, 68],
         outer: [8, 12, 22],
     });
     let cpu = place_metric_box(&mut theme, Metric::Cpu, Presentation::Radial, Rect::new(130, 120, 220, 220), [56, 217, 245], false, false);
+    // Configure a wide centered arc gauge when the CPU radial element exists.
     if let Some(item) = theme.item_mut(cpu) {
+        // Choice: use a 16-pixel stroke and open bottom arc to fit the round bezel.
         item.options.radial = Some(RadialStyle {
             width: Some(16),
             angle_start: 135,
@@ -525,9 +620,11 @@ fn circular_dial() -> Theme {
     theme
 }
 
+/// Builds the 9.2-inch panoramic landscape template arranged in four equal cards.
 fn wide_panoramic() -> Theme {
     let mut theme = Theme::default();
     theme.change_profile(Profile::from_display("9.2", "landscape").unwrap());
+    // Choice: use a horizontal gradient to tie all four wide-screen columns together.
     theme.set_backdrop_fill(BackdropFill::LinearGradient {
         start: [10, 16, 28],
         end: [24, 18, 42],
@@ -535,6 +632,7 @@ fn wide_panoramic() -> Theme {
     });
     let ys = 24;
     let h = 414;
+    // Choice: place four 450 px cards with 24 px outer margins and gutters across the 1920 px canvas.
     for x in [24, 498, 972, 1446] {
         card(&mut theme, Rect::new(x, ys, 450, h), [24, 36, 58], 195, 20);
     }

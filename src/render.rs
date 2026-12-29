@@ -25,6 +25,7 @@ pub struct CanvasZoom {
 }
 
 impl Default for CanvasZoom {
+    /// Returns the default unzoomed canvas centered on the screen.
     fn default() -> Self {
         Self {
             factor: 1.0,
@@ -37,11 +38,16 @@ impl Default for CanvasZoom {
 impl CanvasZoom {
     const MAX_SCALE: f64 = 12.0;
 
+    /// Returns whether `self` is zoomed in past the fit scale.
     pub fn is_zoomed_in(self) -> bool {
         self.factor > 1.0
     }
 
+    /// Computes the canvas `Viewport` for `self` within the given display area.
+    /// - `area`: available widget dimensions in logical pixels.
+    /// - `screen`: logical screen dimensions of the theme.
     pub fn viewport(self, area: Size, screen: Size) -> Viewport {
+        // Choice: clamp the effective scale to `Self::MAX_SCALE` to prevent excessive magnification.
         let scale = (Viewport::fit_scale(area, screen) * self.factor).min(Self::MAX_SCALE);
         Viewport {
             x: canvas_origin(area.width, f64::from(screen.width) * scale, self.center_x),
@@ -51,11 +57,18 @@ impl CanvasZoom {
         }
     }
 
+    /// Returns an updated zoom state from `self` after scrolling around a cursor position.
+    /// - `area`: available widget dimensions in logical pixels.
+    /// - `screen`: logical screen dimensions of the theme.
+    /// - `cursor`: pointer `(x, y)` coordinates in widget space to keep anchored.
+    /// - `delta`: vertical scroll delta where negative values zoom in.
     pub fn scrolled(self, area: Size, screen: Size, cursor: (f64, f64), delta: f64) -> Self {
         let before = self.viewport(area, screen);
         let fit_scale = Viewport::fit_scale(area, screen);
+        // Choice: scale exponentially by `1.2` per scroll step and clamp relative to `fit_scale` and `Self::MAX_SCALE`.
         let scale = (before.scale * 1.2_f64.powf(-delta))
             .clamp(fit_scale * 0.5, (fit_scale * 16.0).min(Self::MAX_SCALE));
+        // Leave the zoom state unchanged when clamping prevents any scale change.
         if scale == before.scale {
             return self;
         }
@@ -70,7 +83,13 @@ impl CanvasZoom {
         }
     }
 
+    /// Returns a panned copy of `self` shifted by the given pointer delta when zoomed in.
+    /// - `area`: available widget dimensions in logical pixels.
+    /// - `screen`: logical screen dimensions of the theme.
+    /// - `dx`: horizontal drag offset in widget pixels.
+    /// - `dy`: vertical drag offset in widget pixels.
     pub fn panned(self, area: Size, screen: Size, dx: f64, dy: f64) -> Self {
+        // Ignore panning while the canvas is not zoomed in.
         if !self.is_zoomed_in() {
             return self;
         }
@@ -90,6 +109,9 @@ impl CanvasZoom {
         }
     }
 
+    /// Returns a copy of `self` centered on the given screen coordinate.
+    /// - `screen`: logical screen dimensions of the theme.
+    /// - `point`: target screen coordinate to center on.
     pub fn centered(self, screen: Size, point: Point) -> Self {
         Self {
             center_x: f64::from(point.x) / f64::from(screen.width),
@@ -99,13 +121,23 @@ impl CanvasZoom {
     }
 }
 
+/// Computes the clamped top-left canvas origin for a given center fraction.
+/// - `area`: available widget size along one axis.
+/// - `scaled`: scaled screen size along the same axis.
+/// - `center`: normalized center coordinate relative to the screen.
 fn canvas_origin(area: i32, scaled: f64, center: f64) -> f64 {
     let remaining = f64::from(area) - scaled;
+    // Choice: clamp so the canvas stays centered when smaller than `area` and cannot pan past its edges when larger.
     (f64::from(area) / 2.0 - scaled * center).clamp(remaining.min(0.0), remaining.max(0.0))
 }
 
+/// Converts a canvas origin back into a clamped normalized center coordinate.
+/// - `area`: available widget size along one axis.
+/// - `scaled`: scaled screen size along the same axis.
+/// - `origin`: canvas top-left coordinate in widget space.
 fn canvas_center(area: i32, scaled: f64, origin: f64) -> f64 {
     let remaining = f64::from(area) - scaled;
+    // Choice: clamp `origin` to valid pan bounds before converting back to a normalized center fraction.
     (f64::from(area) / 2.0 - origin.clamp(remaining.min(0.0), remaining.max(0.0))) / scaled
 }
 
@@ -118,31 +150,47 @@ pub struct Viewport {
 }
 
 impl Viewport {
+    /// Computes the default scale factor that fits a screen inside the available area with padding.
+    /// - `area`: available widget dimensions in logical pixels.
+    /// - `screen`: logical screen dimensions of the theme.
     fn fit_scale(area: Size, screen: Size) -> f64 {
+        // Choice: reserve 32 pixels of margin around the canvas and clamp the numerator to at least 1 pixel.
         let zoom_x = f64::from((area.width - 32).max(1)) / f64::from(screen.width);
         let zoom_y = f64::from((area.height - 32).max(1)) / f64::from(screen.height);
+        // Choice: allow up to 4.0x fit scale for tiny screens (`<= 160` px) and 1.6x for larger screens.
         let max_zoom = if screen.width.max(screen.height) <= 160 {
             4.0
+        // Cap larger displays at a moderate zoom level so they remain comfortable to view.
         } else {
             1.6
         };
         zoom_x.min(zoom_y).min(max_zoom)
     }
 
+    /// Converts widget coordinates into rounded screen coordinates using `self`.
+    /// - `x`: horizontal pointer coordinate in widget space.
+    /// - `y`: vertical pointer coordinate in widget space.
     pub fn pointer(self, x: f64, y: f64) -> Point {
         Point::rounded((x - self.x) / self.scale, (y - self.y) / self.scale)
     }
 
+    /// Returns whether a screen-space point falls within the screen bounds of `self`.
+    /// - `point`: screen coordinate to test.
     pub fn contains(self, point: Point) -> bool {
         Rect::new(0, 0, self.screen.width, self.screen.height).contains(point)
     }
 
+    /// Returns the resize handle size in screen pixels for the current scale of `self`.
     pub fn handle_size(self) -> i32 {
+        // Choice: target an 11-pixel handle on screen and clamp to at least 1 pixel in theme space.
         (11.0 / self.scale).round().max(1.0) as i32
     }
 
+    /// Returns the bottom-right resize handle rectangle for a group selection within `self`.
+    /// - `bounds`: bounding rectangle of the selected group in screen coordinates.
     pub fn group_handle(self, bounds: Rect) -> Rect {
         let size = self.handle_size();
+        // Choice: clamp the handle position so it stays inside the visible screen bounds.
         let x = (bounds.right() - 1).min((self.screen.width - size).max(0));
         let y = (bounds.bottom() - 1).min((self.screen.height - size).max(0));
         Rect::new(x, y, size, size)
@@ -171,6 +219,12 @@ pub fn draw_editor(
     draw_editor_with_live(context, theme, viewport, mode, None)
 }
 
+/// Draws the editor canvas with bezel, theme layers, overlays, and optional live sensor data.
+/// - `context`: Cairo drawing context for the editor widget.
+/// - `theme`: theme being edited or previewed.
+/// - `viewport`: transform mapping theme coordinates into widget space.
+/// - `mode`: editing overlay configuration or preview scenario.
+/// - `live`: optional live sensor snapshot used instead of simulated values.
 pub fn draw_editor_with_live(
     context: &Context,
     theme: &Theme,
@@ -194,7 +248,9 @@ pub fn draw_editor_with_live(
     context.clip();
     draw_backdrop_layers(context, theme, matches!(mode, CanvasMode::Editing { .. }))?;
     let scenario = match mode {
+        // Show simulated load metrics while editing so meters remain visible.
         CanvasMode::Editing { .. } => Scenario::Load,
+        // Render the selected preview scenario.
         CanvasMode::Preview(scenario) => scenario,
     };
     draw_items(context, theme, scenario, live)?;
@@ -205,6 +261,7 @@ pub fn draw_editor_with_live(
     set_color(context, [66, 83, 112]);
     context.stroke()?;
 
+    // Skip editing overlays when rendering in preview mode.
     let CanvasMode::Editing {
         selected,
         guides,
@@ -217,17 +274,20 @@ pub fn draw_editor_with_live(
         context.restore()?;
         return context.restore();
     };
+    // Draw the alignment grid when a positive grid step is enabled.
     if let Some(step) = grid_step.filter(|&step| step > 0) {
         context.save()?;
         context.set_line_width(1.0 / viewport.scale);
         context.set_source_rgba(154.0 / 255.0, 184.0 / 255.0, 1.0, 0.22);
         let mut x = step;
+        // Draw vertical grid lines spaced by `step` across the screen.
         while x < viewport.screen.width {
             context.move_to(f64::from(x), 0.0);
             context.line_to(f64::from(x), f64::from(viewport.screen.height));
             x += step;
         }
         let mut y = step;
+        // Draw horizontal grid lines spaced by `step` across the screen.
         while y < viewport.screen.height {
             context.move_to(0.0, f64::from(y));
             context.line_to(f64::from(viewport.screen.width), f64::from(y));
@@ -236,10 +296,12 @@ pub fn draw_editor_with_live(
         context.stroke()?;
         context.restore()?;
     }
+    // Draw dashed outlines around visible unselected items without issues.
     if outlines {
         context.save()?;
         context.set_line_width(1.0 / viewport.scale);
         for item in &theme.items {
+            // Skip hidden items and items that already receive selection or issue outlines.
             if item.visible && !selected.contains(&item.element()) && !issues.contains(&item.element()) {
                 rectangle(context, item.rect);
             }
@@ -252,20 +314,25 @@ pub fn draw_editor_with_live(
         context.restore()?;
     }
     for element in selected {
+        // Skip selected elements that no longer resolve to a bounding rectangle.
         let Some(rect) = theme.rect(*element) else {
             continue;
         };
+        // Choice: highlight the last element in a multi-selection as the alignment reference.
         let reference = selected.len() > 1 && selected.last() == Some(element);
         set_color(
             context,
+            // Use the reference color for the anchor element and the guide color otherwise.
             if reference {
                 REFERENCE_COLOR
+            // Fall back to the standard selection outline color.
             } else {
                 GUIDE_COLOR
             },
         );
         rectangle(context, rect);
         context.stroke()?;
+        // Show the resize handle only when a single element is selected.
         if selected.len() == 1 {
             rectangle(context, rect.handle(viewport.handle_size()));
             context.fill()?;
@@ -275,12 +342,14 @@ pub fn draw_editor_with_live(
     context.set_dash(&[4.0 / viewport.scale, 3.0 / viewport.scale], 0.0);
     set_color(context, [255, 139, 143]);
     for item in &theme.items {
+        // Outline visible items that currently have validation issues.
         if item.visible && issues.contains(&item.element()) {
             rectangle(context, item.rect);
         }
     }
     context.stroke()?;
 
+    // Draw the drag-selection marquee rectangle when active.
     if let Some(marquee) = marquee {
         context.save()?;
         rectangle(context, marquee);
@@ -294,10 +363,12 @@ pub fn draw_editor_with_live(
     }
 
     set_color(context, GUIDE_COLOR);
+    // Draw the vertical snapping guide line when active.
     if let Some(x) = guides.x {
         context.move_to(f64::from(x), 0.0);
         context.line_to(f64::from(x), f64::from(viewport.screen.height));
     }
+    // Draw the horizontal snapping guide line when active.
     if let Some(y) = guides.y {
         context.move_to(0.0, f64::from(y));
         context.line_to(f64::from(viewport.screen.width), f64::from(y));
@@ -305,6 +376,7 @@ pub fn draw_editor_with_live(
     context.stroke()?;
     context.restore()?;
 
+    // Draw the group bounding box and resize handle for multi-element selections.
     if let Some(bounds) = theme.selected_group_bounds(selected) {
         let line = 1.0 / viewport.scale;
         context.set_line_width(line);
@@ -322,16 +394,27 @@ pub fn draw_editor_with_live(
     context.restore()
 }
 
+/// Appends the visible screen boundary path to the Cairo context.
+/// - `context`: Cairo drawing context receiving the path.
+/// - `screen`: bounding rectangle of the visible screen area.
+/// - `circular`: whether to trace a circular display instead of a rectangle.
 fn screen_outline(context: &Context, screen: Rect, circular: bool) {
+    // Trace a full circle inscribed in `screen` for round displays.
     if circular {
         let radius = f64::from(screen.size.width) / 2.0;
         context.arc(radius, radius, radius, 0.0, std::f64::consts::TAU);
+    // Trace a standard rectangular outline otherwise.
     } else {
         rectangle(context, screen);
     }
 }
 
+/// Draws the dark outer bezel frame around the canvas viewport.
+/// - `context`: Cairo drawing context receiving the bezel.
+/// - `viewport`: viewport defining the screen placement and scale.
+/// - `circular`: whether to render a circular bezel instead of a rounded rectangle.
 fn draw_bezel(context: &Context, viewport: Viewport, circular: bool) -> Result<(), cairo::Error> {
+    // Choice: surround the screen with a fixed 6-pixel rim and 12-pixel corner radius.
     let rim = 6.0;
     let left = viewport.x - rim;
     let top = viewport.y - rim;
@@ -340,6 +423,7 @@ fn draw_bezel(context: &Context, viewport: Viewport, circular: bool) -> Result<(
     let radius = 12.0;
     let corner = std::f64::consts::FRAC_PI_2;
     context.new_sub_path();
+    // Draw a circular bezel centered on the viewport bounds.
     if circular {
         context.arc(
             (left + right) / 2.0,
@@ -348,6 +432,7 @@ fn draw_bezel(context: &Context, viewport: Viewport, circular: bool) -> Result<(
             0.0,
             std::f64::consts::TAU,
         );
+    // Draw a rounded-rectangle bezel using four quarter-circle corner arcs.
     } else {
         context.arc(right - radius, top + radius, radius, -corner, 0.0);
         context.arc(right - radius, bottom - radius, radius, 0.0, corner);
@@ -368,7 +453,10 @@ fn draw_bezel(context: &Context, viewport: Viewport, circular: bool) -> Result<(
     context.stroke()
 }
 
+/// Fills the context with a repeating black-and-white transparency checkerboard.
+/// - `context`: Cairo drawing context to paint.
 fn draw_checkerboard(context: &Context) -> Result<(), cairo::Error> {
+    // Choice: use 16-pixel squares in a 32x32 repeating tile for crisp nearest-neighbor scaling.
     const CELL: i32 = 16;
     const TILE: i32 = CELL * 2;
     let tile = ImageSurface::create(Format::Rgb24, TILE, TILE)?;
@@ -388,29 +476,41 @@ fn draw_checkerboard(context: &Context) -> Result<(), cairo::Error> {
     context.paint()
 }
 
+/// Draws the theme backdrop fill, background image, and item backdrops without the editor checkerboard.
+/// - `context`: Cairo drawing context receiving the backdrop.
+/// - `theme`: theme providing backdrop settings and visible items.
 pub fn draw_backdrop(context: &Context, theme: &Theme) -> Result<(), cairo::Error> {
     draw_backdrop_layers(context, theme, false)
 }
 
+/// Draws the backdrop fill or checkerboard, optional background image, and per-item backdrop layers.
+/// - `context`: Cairo drawing context receiving the layers.
+/// - `theme`: theme providing backdrop settings, background image, and items.
+/// - `checkerboard`: whether to show a checkerboard when the backdrop uses its default fill.
 fn draw_backdrop_layers(
     context: &Context,
     theme: &Theme,
     checkerboard: bool,
 ) -> Result<(), cairo::Error> {
+    // Show the transparency checkerboard in the editor when the backdrop is still the default fill.
     if checkerboard && theme.backdrop == BackdropFill::default() {
         draw_checkerboard(context)?;
+    // Otherwise paint the configured solid or gradient backdrop fill.
     } else {
         draw_backdrop_fill(context, theme.backdrop, theme.profile.size())?;
     }
+    // Render the background image when one is configured and visible.
     if let Some(background) = &theme.background
         && background.visible
     {
         context.save()?;
         rectangle(context, background.rect);
         context.clip();
+        // Choice: apply the box blur only when `blur_radius` is positive and fall back to the original image on failure.
         let source = if background.blur_radius > 0 {
             blurred_pixbuf(&background.image, background.blur_radius)
                 .unwrap_or_else(|| background.image.clone())
+        // Reuse the unblurred image directly when no blur is configured.
         } else {
             background.image.clone()
         };
@@ -425,6 +525,7 @@ fn draw_backdrop_layers(
         context.set_source_pixbuf(&source, 0.0, 0.0);
         context.paint()?;
         context.restore()?;
+        // Darken the background image with a translucent black overlay when dimming is configured.
         if background.dim_opacity > 0 {
             context.save()?;
             rectangle(context, background.rect);
@@ -434,16 +535,22 @@ fn draw_backdrop_layers(
         }
     }
     for item in &theme.items {
+        // Skip hidden items.
         if !item.visible {
             continue;
         }
+        // Handle imported items using their explicit background color instead of native backdrops.
         if let Some(style) = &item.imported {
+            // Paint the imported item background when enabled and a color is specified.
             if item.show_background
                 && let Some(color) = style.background
             {
                 let region = match &item.content {
+                    // Use the full item rectangle for labels, shapes, and images.
                     Content::Label(_) | Content::Shape(..) | Content::Image { .. } => item.rect,
+                    // Restrict metric backgrounds to the value region.
                     Content::Metric(_, presentation) => item.metric_value_rect(*presentation),
+                    // Restrict custom metric backgrounds to the value region.
                     Content::CustomMetric(s) => item.metric_value_rect(s.presentation),
                 };
                 rectangle(context, region);
@@ -453,9 +560,11 @@ fn draw_backdrop_layers(
             continue;
         }
         match &item.content {
+            // Render vector shapes directly on the backdrop layer.
             Content::Shape(shape, style) => {
                 draw_shape(context, item.rect, item.color, *shape, *style)?;
             }
+            // Render embedded image assets clipped to the item bounds with their opacity.
             Content::Image { asset, opacity } => {
                 let image = asset.pixbuf();
                 context.save()?;
@@ -470,25 +579,34 @@ fn draw_backdrop_layers(
                 context.paint_with_alpha(f64::from(*opacity) / 255.0)?;
                 context.restore()?;
             }
+            // Draw native panel and bar-track backdrops for built-in metrics.
             Content::Metric(_, presentation) => {
                 draw_native_metric_backdrop(context, item, *presentation)?;
             }
+            // Draw native panel and bar-track backdrops for custom metrics.
             Content::CustomMetric(sensor) => {
                 draw_native_metric_backdrop(context, item, sensor.presentation)?;
             }
+            // Labels do not draw a native backdrop layer.
             Content::Label(_) => {}
         }
     }
     Ok(())
 }
 
+/// Draws the optional panel background and bar track for a native metric item.
+/// - `context`: Cairo drawing context receiving the backdrop.
+/// - `item`: metric item describing bounds, colors, and flags.
+/// - `presentation`: presentation mode controlling whether a bar track is drawn.
 fn draw_native_metric_backdrop(
     context: &Context,
     item: &Item,
     presentation: Presentation,
 ) -> Result<(), cairo::Error> {
+    // Draw the filled panel and 1-pixel border when the item background is enabled.
     if item.show_background {
         rectangle(context, item.rect);
+        // Choice: fall back to a dark slate panel color when no explicit block color is set.
         set_color(context, item.block_background_color().unwrap_or([22, 33, 50]));
         context.fill()?;
         context.rectangle(
@@ -501,11 +619,13 @@ fn draw_native_metric_backdrop(
         set_color(context, [78, 105, 154]);
         context.stroke()?;
     }
+    // Draw the empty progress bar track for bar-style metrics.
     if presentation == Presentation::Bar {
         let bar_rect = item.metric_value_rect(presentation);
         rectangle(context, bar_rect);
         set_color(context, item.bar_track_color());
         context.fill()?;
+        // Draw a 1-pixel border around the bar track when bar outlining is enabled.
         if item.bar_outline() {
             context.rectangle(
                 f64::from(bar_rect.position.x) + 0.5,
@@ -521,14 +641,20 @@ fn draw_native_metric_backdrop(
     Ok(())
 }
 
+/// Paints a solid color or gradient fill across the full screen area.
+/// - `context`: Cairo drawing context to paint.
+/// - `fill`: backdrop fill definition (solid, linear gradient, or radial gradient).
+/// - `size`: screen dimensions used to size gradients.
 fn draw_backdrop_fill(context: &Context, fill: BackdropFill, size: Size) -> Result<(), cairo::Error> {
     let w = f64::from(size.width);
     let h = f64::from(size.height);
     match fill {
+        // Fill the entire canvas with a single solid color.
         BackdropFill::Solid(color) => {
             set_color(context, color);
             context.paint()
         }
+        // Build an angled linear gradient spanning the screen from its center.
         BackdropFill::LinearGradient { start, end, angle } => {
             let rad = f64::from(angle).to_radians();
             let dx = rad.cos() * w * 0.5;
@@ -543,10 +669,12 @@ fn draw_backdrop_fill(context: &Context, fill: BackdropFill, size: Size) -> Resu
             context.set_source(&gradient)?;
             context.paint()
         }
+        // Build a centered radial gradient reaching the corners of the screen.
         BackdropFill::RadialGradient { inner, outer } => {
             let cx = w * 0.5;
             let cy = h * 0.5;
             let radius = (w * w + h * h).sqrt() * 0.5;
+            // Choice: clamp the outer radius to at least 1 pixel so Cairo accepts degenerate sizes.
             let gradient = cairo::RadialGradient::new(cx, cy, 0.0, cx, cy, radius.max(1.0));
             let [ir, ig, ib] = inner.map(|c| f64::from(c) / 255.0);
             let [or, og, ob] = outer.map(|c| f64::from(c) / 255.0);
@@ -558,12 +686,17 @@ fn draw_backdrop_fill(context: &Context, fill: BackdropFill, size: Size) -> Resu
     }
 }
 
+/// Applies a separable two-pass box blur to a pixbuf and returns the blurred copy.
+/// - `src`: source `Pixbuf` image to blur.
+/// - `radius`: requested blur radius in pixels, clamped to `1..=20`.
 fn blurred_pixbuf(src: &gtk::gdk_pixbuf::Pixbuf, radius: u8) -> Option<gtk::gdk_pixbuf::Pixbuf> {
+    // Choice: clamp the blur radius to `1..=20` pixels to bound blur cost.
     let r = radius.clamp(1, 20) as usize;
     let w = src.width() as usize;
     let h = src.height() as usize;
     let ch = src.n_channels() as usize;
     let stride = src.rowstride() as usize;
+    // Bail out on empty images or formats without RGB channels.
     if w == 0 || h == 0 || ch < 3 {
         return None;
     }
@@ -616,8 +749,17 @@ fn blurred_pixbuf(src: &gtk::gdk_pixbuf::Pixbuf, radius: u8) -> Option<gtk::gdk_
     ))
 }
 
+/// Appends a rectangle path with optional rounded corners to the Cairo context.
+/// - `context`: Cairo drawing context receiving the path.
+/// - `x`: left edge of the rectangle.
+/// - `y`: top edge of the rectangle.
+/// - `w`: rectangle width.
+/// - `h`: rectangle height.
+/// - `radius`: requested corner radius, clamped to half the shorter side.
 fn rounded_rectangle_path(context: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
+    // Choice: clamp the corner radius to half the smaller dimension so arcs never overlap.
     let r = radius.clamp(0.0, (w / 2.0).min(h / 2.0));
+    // Emit a plain sharp-cornered rectangle when the radius is zero or negative.
     if r <= 0.0 {
         context.rectangle(x, y, w, h);
         return;
@@ -631,6 +773,12 @@ fn rounded_rectangle_path(context: &Context, x: f64, y: f64, w: f64, h: f64, rad
     context.close_path();
 }
 
+/// Draws a clipped square, ellipse, or line shape with the requested color and style.
+/// - `context`: Cairo drawing context receiving the shape.
+/// - `rect`: bounding rectangle clipping and sizing the shape.
+/// - `color`: RGB color applied to the fill or stroke.
+/// - `shape`: shape geometry variant to render.
+/// - `style`: stroke width, alpha, fill mode, and corner radius settings.
 fn draw_shape(
     context: &Context,
     rect: Rect,
@@ -642,6 +790,7 @@ fn draw_shape(
     let y = f64::from(rect.position.y);
     let w = f64::from(rect.size.width);
     let h = f64::from(rect.size.height);
+    // Choice: clamp the stroke width to `1..=MAX_SHAPE_LINE_WIDTH`.
     let lw = f64::from(style.line_width.clamp(1, MAX_SHAPE_LINE_WIDTH));
     let alpha = f64::from(style.alpha) / 255.0;
     let [r, g, b] = color.map(|c| f64::from(c) / 255.0);
@@ -651,11 +800,14 @@ fn draw_shape(
     context.clip();
     context.set_source_rgba(r, g, b, alpha);
     match shape {
+        // Draw a filled or stroked rounded rectangle.
         Shape::Square => {
             let radius = f64::from(style.corner_radius.max(0));
+            // Choice: fill the shape when explicitly filled or when a double stroke would cover the interior.
             if style.filled || lw * 2.0 >= w.min(h) {
                 rounded_rectangle_path(context, x, y, w, h, radius);
                 context.fill()?;
+            // Otherwise inset the path by half the line width so the stroke stays inside `rect`.
             } else {
                 rounded_rectangle_path(
                     context,
@@ -669,9 +821,11 @@ fn draw_shape(
                 context.stroke()?;
             }
         }
+        // Draw a filled or stroked ellipse scaled to fit `rect`.
         Shape::Circle => {
             let cx = x + w / 2.0;
             let cy = y + h / 2.0;
+            // Choice: fill the ellipse when explicitly filled or when a double stroke would cover the interior.
             if style.filled || lw * 2.0 >= w.min(h) {
                 context.save()?;
                 context.translate(cx, cy);
@@ -679,6 +833,7 @@ fn draw_shape(
                 context.arc(0.0, 0.0, 1.0, 0.0, std::f64::consts::TAU);
                 context.restore()?;
                 context.fill()?;
+            // Otherwise shrink the radii by half the line width so the stroke stays inside `rect`.
             } else {
                 context.save()?;
                 context.translate(cx, cy);
@@ -689,13 +844,16 @@ fn draw_shape(
                 context.stroke()?;
             }
         }
+        // Draw a straight line centered along the longer axis of `rect`.
         Shape::Line => {
             context.set_line_cap(cairo::LineCap::Butt);
+            // Draw horizontally when the bounding box is at least as wide as it is tall.
             if rect.size.width >= rect.size.height {
                 let mid_y = y + h / 2.0;
                 context.move_to(x, mid_y);
                 context.line_to(x + w, mid_y);
                 context.set_line_width(lw.min(h));
+            // Draw vertically when the bounding box is taller than it is wide.
             } else {
                 let mid_x = x + w / 2.0;
                 context.move_to(mid_x, y);
@@ -708,18 +866,31 @@ fn draw_shape(
     context.restore()
 }
 
+/// Estimates the largest font size that fits text inside a rectangle up to a maximum.
+/// - `text`: string whose character count limits the width.
+/// - `rect`: target bounding rectangle for the text.
+/// - `max`: upper bound on the returned font size in pixels.
 fn font_size(text: &str, rect: Rect, max: i32) -> i32 {
     let glyphs = text.chars().count().max(1) as f64;
+    // Choice: assume an average glyph width of `0.68` em with 6 px horizontal and 4 px vertical padding.
     let width_limit = (f64::from(rect.size.width - 6) / (glyphs * 0.68)).floor() as i32;
     max.min(rect.size.height - 4).min(width_limit).max(1)
 }
 
+/// Computes the effective font size for an item within a target rectangle.
+/// - `item`: theme item providing optional explicit or imported font preferences.
+/// - `text`: string to be rendered inside `rect`.
+/// - `rect`: bounding rectangle available for the text.
+/// - `fallback`: default font size used when the item specifies none.
 pub fn item_font_size(item: &Item, text: &str, rect: Rect, fallback: i32) -> i32 {
+    // Honor an explicit font size clamped to `1..=128` pixels.
     if let Some(size) = item.font_size {
         return size.clamp(1, 128);
     }
+    // Scale imported item fonts using a slightly tighter glyph ratio and taller height allowance.
     if item.imported.is_some() {
         let preferred = item.preferred_font(fallback);
+        // Choice: assume `0.6` em average width and allow up to `5/4` of `rect.size.height` for imported fonts.
         let width_limit =
             (f64::from(rect.size.width) / (text.chars().count().max(1) as f64 * 0.6)) as i32;
         return preferred
@@ -730,23 +901,31 @@ pub fn item_font_size(item: &Item, text: &str, rect: Rect, fallback: i32) -> i32
     font_size(text, rect, fallback)
 }
 
+/// Maps an optional font name to a Cairo fallback family, slant, and weight tuple.
+/// - `font`: optional font identifier or path; defaults to `MONITOR_FONT`.
 fn font_preview_spec(font: Option<&str>) -> (&'static str, FontSlant, FontWeight) {
     let normalized = font.unwrap_or(MONITOR_FONT).to_ascii_lowercase();
+    // Select italic slant when the font name indicates italic or oblique styling.
     let slant = if normalized.contains("italic") || normalized.contains("oblique") {
         FontSlant::Italic
+    // Default to upright text otherwise.
     } else {
         FontSlant::Normal
     };
+    // Select bold weight for bold, black, or heavy font variants.
     let weight = if normalized.contains("bold")
         || normalized.contains("black")
         || normalized.contains("heavy")
     {
         FontWeight::Bold
+    // Default to normal weight otherwise.
     } else {
         FontWeight::Normal
     };
+    // Choice: classify known serif and sans-serif font names explicitly and fall back to `monospace`.
     let family = if normalized.contains("serif") || normalized.contains("mincho") {
         "serif"
+    // Match known sans-serif font prefixes shipped with imported themes.
     } else if normalized.starts_with("roboto/")
         || normalized.starts_with("geforce/")
         || normalized.starts_with("racespace/")
@@ -754,17 +933,29 @@ fn font_preview_spec(font: Option<&str>) -> (&'static str, FontSlant, FontWeight
         || normalized.starts_with("sourcehansans")
     {
         "sans-serif"
+    // Fall back to a monospace face for all other fonts.
     } else {
         "monospace"
     };
     (family, slant, weight)
 }
 
+/// Selects the approximate Cairo font face matching an optional item font name.
+/// - `context`: Cairo drawing context whose font face is updated.
+/// - `font`: optional font identifier passed to `font_preview_spec`.
 fn select_item_font(context: &Context, font: Option<&str>) {
     let (family, slant, weight) = font_preview_spec(font);
     context.select_font_face(family, slant, weight);
 }
 
+/// Renders a centered font preview sample onto a dark background surface.
+/// - `context`: Cairo drawing context receiving the sample.
+/// - `width`: target surface width in pixels.
+/// - `height`: target surface height in pixels.
+/// - `text`: sample string to draw.
+/// - `font`: optional font identifier used to select the preview face.
+/// - `size`: requested font size in pixels, clamped to `1..=128`.
+/// - `color`: RGB color of the sample text.
 pub fn draw_font_sample(
     context: &Context,
     width: i32,
@@ -777,6 +968,7 @@ pub fn draw_font_sample(
     set_color(context, [16, 23, 35]);
     context.paint()?;
     select_item_font(context, font);
+    // Choice: inset the sample rectangle by 8 px horizontally and 4 px vertically, clamping dimensions to at least 1 px.
     draw_text(
         context,
         text,
@@ -788,6 +980,9 @@ pub fn draw_font_sample(
     )
 }
 
+/// Renders a theme preview surface clipped to the visible screen outline.
+/// - `theme`: theme defining the screen profile, backdrop, and items.
+/// - `scenario`: preview scenario controlling simulated metric values.
 pub fn draw_preview_surface(theme: &Theme, scenario: Scenario) -> Result<ImageSurface, cairo::Error> {
     let screen = theme.profile.size();
     let surface = ImageSurface::create(Format::ARgb32, screen.width, screen.height)?;
@@ -803,6 +998,11 @@ pub fn draw_preview_surface(theme: &Theme, scenario: Scenario) -> Result<ImageSu
     Ok(surface)
 }
 
+/// Draws all visible text and metric items onto a Cairo context.
+/// - `context`: Cairo drawing context to render into.
+/// - `theme`: theme containing the ordered list of items.
+/// - `scenario`: preview scenario selecting simulated or live values.
+/// - `live`: optional snapshot supplying real-time sensor readings.
 fn draw_items(
     context: &Context,
     theme: &Theme,
@@ -811,11 +1011,13 @@ fn draw_items(
 ) -> Result<(), cairo::Error> {
     use Presentation::{Bar, History, Radial, Value};
     for item in &theme.items {
+        // Skip hidden items without drawing them.
         if !item.visible {
             continue;
         }
         select_item_font(context, item.font());
         match &item.content {
+            // Draw plain text labels using the item font and alignment.
             Content::Label(text) => {
                 draw_text(
                     context,
@@ -827,10 +1029,14 @@ fn draw_items(
                     item.vertical_alignment(),
                 )?;
             }
+            // Skip shapes and images because this pass renders only text and metric widgets.
             Content::Shape(..) | Content::Image { .. } => {}
+            // Render custom sensors with their optional label and sample value.
             Content::CustomMetric(sensor) => {
+                // Choice: fall back to the sensor name when no custom label is configured.
                 let label = item.metric_label_text().unwrap_or(sensor.name.as_str());
                 let rect = item.metric_label_rect();
+                // Draw the metric label only when present and enabled.
                 if item.has_metric_label() && item.show_metric_label {
                     draw_text(
                         context,
@@ -843,10 +1049,14 @@ fn draw_items(
                     )?;
                 }
                 let value = item.metric_value_rect(sensor.presentation);
+                // Choice: default the value range to `0.0..=100.0` when unspecified.
                 let (min, max) = item.options.range.unwrap_or((0.0, 100.0));
                 let fill = match scenario {
+                    // Choice: show a low baseline fill for idle previews.
                     Scenario::Idle => 0.15,
+                    // Fill completely in the maximum preview scenario.
                     Scenario::Maximum => 1.0,
+                    // Derive fill from the leading number in the sample text for load or live views.
                     Scenario::Load | Scenario::Live => {
                         let parsed = sensor
                             .sample
@@ -855,14 +1065,17 @@ fn draw_items(
                             .and_then(|s| s.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.').parse::<f64>().ok())
                             .unwrap_or((min + max) * 0.5);
                         let span = max - min;
+                        // Normalize and clamp the parsed reading when the range has positive width.
                         if span > 0.0 {
                             ((parsed - min) / span).clamp(0.0, 1.0)
+                        // Choice: fall back to the midpoint for degenerate ranges.
                         } else {
                             0.5
                         }
                     }
                 };
                 match sensor.presentation {
+                    // Render the raw sample text.
                     Value => draw_text(
                         context,
                         &sensor.sample,
@@ -872,16 +1085,20 @@ fn draw_items(
                         item.alignment(),
                         item.vertical_alignment(),
                     )?,
+                    // Render a proportional filled bar.
                     Bar => {
                         let filled = bar_fill_rect(value, fill, item.reverse_direction());
                         rectangle(context, filled);
                         set_color(context, item.color);
                         context.fill()?;
                     }
+                    // Render a synthetic history sparkline without live series data.
                     History => draw_history(context, item, value, fill, None)?,
+                    // Render a radial gauge and its optional centered text.
                     Radial => {
                         let radial = item.radial_style();
                         draw_radial(context, value, fill, item.color, radial)?;
+                        // Draw the sample text only when radial labels are enabled.
                         if radial.show_text {
                             let text_rect = offset_rect(radial_text_rect(value), radial.text_offset);
                             draw_text(
@@ -897,14 +1114,18 @@ fn draw_items(
                     }
                 }
             }
+            // Render built-in metrics using live readings when available or simulated values.
             Content::Metric(metric, presentation) => {
+                // Look up a live snapshot reading only in live scenario mode.
                 let live_reading = if scenario == Scenario::Live {
                     live.and_then(|snap| snap.get(*metric))
                 } else {
                     None
                 };
+                // Choice: fall back to the metric's default label when no custom label is configured.
                 let label = item.metric_label_text().unwrap_or(metric.label());
                 let rect = item.metric_label_rect();
+                // Draw the metric label only when present and enabled.
                 if item.has_metric_label() && item.show_metric_label {
                     draw_text(
                         context,
@@ -918,27 +1139,35 @@ fn draw_items(
                 }
                 let value = item.metric_value_rect(*presentation);
                 let fill = || {
+                    // Prefer the live reading fraction when available.
                     if let Some(reading) = live_reading {
                         return item.fill_fraction(*metric, reading.value);
                     }
                     match scenario {
+                        // Fill completely in the maximum preview scenario.
                         Scenario::Maximum => 1.0,
+                        // Use the simulated metric value for all other scenarios.
                         _ => item.fill_fraction(
                             *metric,
                             metric.simulated_value(scenario, *presentation),
                         ),
                     }
                 };
+                // Format live reading text according to the unit visibility setting.
                 let display_text = if let Some(reading) = live_reading {
+                    // Keep the full live text when units are shown.
                     if item.show_unit() {
                         reading.text.clone()
+                    // Strip the trailing unit suffix when units are hidden.
                     } else {
                         strip_unit(&reading.text)
                     }
+                // Fall back to formatted simulated text without a live reading.
                 } else {
                     metric_display_text(*metric, item, scenario)
                 };
                 match presentation {
+                    // Render the formatted value sized against the metric's fitting template.
                     Value => draw_text(
                         context,
                         &display_text,
@@ -948,15 +1177,18 @@ fn draw_items(
                         item.alignment(),
                         item.vertical_alignment(),
                     )?,
+                    // Render a proportional filled bar.
                     Bar => {
                         let filled = bar_fill_rect(value, fill(), item.reverse_direction());
                         rectangle(context, filled);
                         set_color(context, item.color);
                         context.fill()?;
                     }
+                    // Render the live history series when available, or a synthetic curve otherwise.
                     History => {
                         let series = live_reading.map(|r| {
                             let (min, max) = item.range(*metric);
+                            // Choice: clamp span to at least `1e-6` to avoid division by zero.
                             let span = (max - min).max(1e-6);
                             r.history
                                 .iter()
@@ -965,9 +1197,11 @@ fn draw_items(
                         });
                         draw_history(context, item, value, fill(), series.as_deref())?;
                     }
+                    // Render a radial gauge and its optional centered text.
                     Radial => {
                         let radial = item.radial_style();
                         draw_radial(context, value, fill(), item.color, radial)?;
+                        // Draw the value text only when radial labels are enabled.
                         if radial.show_text {
                             let text_rect = offset_rect(radial_text_rect(value), radial.text_offset);
                             draw_text(
@@ -988,11 +1222,16 @@ fn draw_items(
     Ok(())
 }
 
+/// Renders a theme under the load scenario and returns the RGB color at `point`.
+/// - `theme`: theme to render.
+/// - `point`: pixel coordinate to sample inside the theme bounds.
 pub fn sample_theme_pixel(theme: &Theme, point: Point) -> Option<Color> {
     let screen = theme.profile.size();
+    // Return `None` immediately when the point lies outside the screen bounds.
     if !Rect::new(0, 0, screen.width, screen.height).contains(point) {
         return None;
     }
+    // Choice: render using `Rgb24` under `Scenario::Load` to read opaque pixel channels.
     let mut surface = ImageSurface::create(Format::Rgb24, screen.width, screen.height).ok()?;
     {
         let context = Context::new(&surface).ok()?;
@@ -1003,6 +1242,7 @@ pub fn sample_theme_pixel(theme: &Theme, point: Point) -> Option<Color> {
     let stride = surface.stride() as usize;
     let data = surface.data().ok()?;
     let idx = point.y as usize * stride + point.x as usize * 4;
+    // Guard against out-of-bounds reads into the backing buffer.
     if idx + 4 > data.len() {
         return None;
     }
@@ -1014,37 +1254,55 @@ pub fn sample_theme_pixel(theme: &Theme, point: Point) -> Option<Color> {
     ])
 }
 
+/// Formats the simulated display text for a built-in metric.
+/// - `metric`: built-in metric to format.
+/// - `item`: theme item supplying optional format and unit visibility settings.
+/// - `scenario`: preview scenario driving the simulated reading.
 fn metric_display_text(metric: crate::metric::Metric, item: &Item, scenario: Scenario) -> String {
     use crate::metric::Metric;
+    // Apply custom formatting templates for clock and date metrics when configured.
     if let Some(format) = item.format() {
         match metric {
+            // Render a fixed sample time for clock previews.
             Metric::Time => return format_clock_preview(format),
+            // Render a fixed sample date for date previews.
             Metric::Date => return format_date_preview(format),
+            // Ignore format overrides for other metric types.
             _ => {}
         }
     }
     let raw = metric.simulated_text(scenario);
+    // Keep the raw simulated text when units are enabled.
     if item.show_unit() {
         raw.to_owned()
+    // Strip the unit suffix when units are hidden.
     } else {
         strip_unit(raw)
     }
 }
 
+/// Removes a trailing unit suffix from a formatted reading string.
+/// - `raw`: raw formatted reading that may include a unit.
 pub(crate) fn strip_unit(raw: &str) -> String {
     let trimmed = raw.trim();
+    // Choice: prefer splitting at the first space when value and unit are space-separated.
     if let Some((num, _)) = trimmed.split_once(' ') {
         return num.to_owned();
     }
     let stripped = trimmed.trim_end_matches(|ch: char| !ch.is_ascii_digit() && ch != '.');
+    // Keep the original trimmed text when stripping would leave an empty string.
     if stripped.is_empty() {
         trimmed.to_owned()
+    // Return the extracted numeric prefix.
     } else {
         stripped.to_owned()
     }
 }
 
+/// Replaces clock format tokens with fixed sample time values.
+/// - `format`: clock format template string.
 fn format_clock_preview(format: &str) -> String {
+    // Choice: use fixed sample values (`16:42:18 PM`) for deterministic previews.
     format
         .replace("HH", "16")
         .replace("hh", "04")
@@ -1053,11 +1311,17 @@ fn format_clock_preview(format: &str) -> String {
         .replace("a", "PM")
 }
 
+/// Replaces named or token-based date formats with fixed sample date text.
+/// - `format`: preset name or date format template string.
 fn format_date_preview(format: &str) -> String {
     match format {
+        // Map the short preset to a compact numeric date.
         "short" => "25/12/26".to_owned(),
+        // Map the medium preset to an abbreviated French month name.
         "medium" => "25 déc. 2026".to_owned(),
+        // Map the long preset to a full French month name.
         "long" => "25 décembre 2026".to_owned(),
+        // Replace individual date tokens in custom format strings.
         other => other
             .replace("yyyy", "2026")
             .replace("yy", "26")
@@ -1068,6 +1332,12 @@ fn format_date_preview(format: &str) -> String {
     }
 }
 
+/// Draws a metric history sparkline with an optional axis and live sample series.
+/// - `context`: Cairo drawing context.
+/// - `item`: theme item providing colors and history styling.
+/// - `rect`: bounding rectangle for the sparkline.
+/// - `value`: fallback normalized value in `0.0..=1.0` for synthetic previews.
+/// - `series`: optional slice of normalized samples to plot instead of synthetic data.
 fn draw_history(
     context: &Context,
     item: &Item,
@@ -1080,12 +1350,15 @@ fn draw_history(
     context.clip();
     let x = f64::from(rect.position.x);
     let y = f64::from(rect.position.y);
+    // Choice: subtract 1 px so the final stroke stays inside the clipped bounds.
     let width = f64::from(rect.size.width - 1);
     let height = f64::from(rect.size.height - 1);
     let style = item.history_style();
+    // Draw left and bottom axis lines when an axis color is configured.
     if let Some(color) = style.axis_color {
         set_color(context, color);
         context.set_line_width(1.0);
+        // Choice: offset by `0.5` px to align 1 px axis strokes with pixel centers.
         context.move_to(x + 0.5, y);
         context.line_to(x + 0.5, y + height + 0.5);
         context.line_to(x + width, y + height + 0.5);
@@ -1094,12 +1367,15 @@ fn draw_history(
     set_color(context, item.color);
     context.set_line_width(f64::from(style.line_width));
     context.new_sub_path();
+    // Plot the live sample series when at least two points are available.
     if let Some(samples) = series.filter(|s| s.len() >= 2) {
         for (idx, &fraction) in samples.iter().enumerate() {
             let phase = idx as f64 / (samples.len() - 1) as f64;
             context.line_to(x + phase * width, y + (1.0 - fraction.clamp(0.0, 1.0)) * height);
         }
+    // Generate a deterministic synthetic wave converging toward the target value.
     } else {
+        // Choice: clamp sample count to `2..=80` for valid interpolation and bounded work.
         let samples = style.length.clamp(2, 80);
         for step in 0..samples {
             let phase = f64::from(step) / f64::from(samples - 1);
@@ -1112,6 +1388,9 @@ fn draw_history(
     context.restore()
 }
 
+/// Translates a rectangle by the given horizontal and vertical pixel offsets.
+/// - `rect`: source rectangle to move.
+/// - `[dx, dy]`: horizontal and vertical pixel offsets to apply.
 fn offset_rect(rect: Rect, [dx, dy]: [i32; 2]) -> Rect {
     Rect::new(
         rect.position.x + dx,
@@ -1121,20 +1400,29 @@ fn offset_rect(rect: Rect, [dx, dy]: [i32; 2]) -> Rect {
     )
 }
 
+/// Computes the filled sub-rectangle of a progress bar for a normalized fraction.
+/// - `rect`: full bounding rectangle of the bar.
+/// - `fraction`: fill ratio clamped to `0.0..=1.0`.
+/// - `reverse`: whether to fill from the trailing edge instead of the leading edge.
 fn bar_fill_rect(rect: Rect, fraction: f64, reverse: bool) -> Rect {
     let f = fraction.clamp(0.0, 1.0);
+    // Choice: treat bars wider than tall as horizontal and all others as vertical.
     if rect.size.width > rect.size.height {
         let filled_w = (f64::from(rect.size.width) * f).floor() as i32;
+        // Anchor horizontal bars on the right edge when reversed.
         let x = if reverse {
             rect.position.x + rect.size.width - filled_w
+        // Anchor horizontal bars on the left edge by default.
         } else {
             rect.position.x
         };
         Rect::new(x, rect.position.y, filled_w, rect.size.height)
     } else {
         let filled_h = (f64::from(rect.size.height) * f).floor() as i32;
+        // Anchor vertical bars at the top edge when reversed.
         let y = if reverse {
             rect.position.y
+        // Anchor vertical bars at the bottom edge by default.
         } else {
             rect.position.y + rect.size.height - filled_h
         };
@@ -1142,6 +1430,12 @@ fn bar_fill_rect(rect: Rect, fraction: f64, reverse: bool) -> Rect {
     }
 }
 
+/// Draws a radial gauge arc with optional track, rounded caps, and segmented gaps.
+/// - `context`: Cairo drawing context.
+/// - `rect`: bounding rectangle containing the gauge.
+/// - `fraction`: fill ratio clamped to `0.0..=1.0`.
+/// - `color`: RGB color used for the active value arc.
+/// - `radial`: radial style configuration controlling angles, width, track, caps, and segments.
 fn draw_radial(
     context: &Context,
     rect: Rect,
@@ -1150,6 +1444,7 @@ fn draw_radial(
     radial: RadialStyle,
 ) -> Result<(), cairo::Error> {
     context.save()?;
+    // Clip the gauge to its custom relative bounding box when configured.
     if let Some([x1, y1, x2, y2]) = radial.custom_bbox {
         let clip_rect = Rect::new(
             rect.position.x + x1,
@@ -1161,17 +1456,20 @@ fn draw_radial(
         context.clip();
     }
     let start = f64::from(radial.angle_start).to_radians();
+    // Compute the positive angular sweep in the configured direction.
     let delta = if radial.clockwise {
         (radial.angle_end - radial.angle_start).rem_euclid(360)
     } else {
         (radial.angle_start - radial.angle_end).rem_euclid(360)
     };
+    // Choice: treat distinct start and end angles with zero modulo delta as a full circle.
     let span = if delta == 0 && radial.angle_start != radial.angle_end {
         std::f64::consts::TAU
     } else {
         f64::from(delta).to_radians()
     };
     let center = rect.center();
+    // Choice: cap stroke width at half the gauge width so the ring never inverts.
     let max_width = (rect.size.width / 2).max(1);
     let width = f64::from(
         radial
@@ -1183,6 +1481,7 @@ fn draw_radial(
     context.set_line_width(width);
     let stroke_arc = |context: &Context, a: f64, b: f64| {
         context.new_sub_path();
+        // Sweep forward for clockwise gauges and backward for counter-clockwise gauges.
         if radial.clockwise {
             context.arc(x, y, radius, a, b);
         } else {
@@ -1202,28 +1501,35 @@ fn draw_radial(
         );
         context.fill()
     };
+    // Compute the full track end angle along the gauge direction.
     let full_end = if radial.clockwise {
         start + span
     } else {
         start - span
     };
+    // Draw the full background track arc when configured.
     if let Some(track) = radial.bar_background {
         set_color(context, track);
         stroke_arc(context, start, full_end)?;
+        // Add a rounded cap at the track end when ellipse decoration is enabled.
         if radial.bar_decoration == RadialDecoration::Ellipse {
             draw_cap(context, full_end, track)?;
         }
     }
+    // Match the signed sweep direction to the clockwise flag.
     let dir = if radial.clockwise { 1.0 } else { -1.0 };
     let value_span = span * fraction.clamp(0.0, 1.0);
     let value_end = start + dir * value_span;
+    // Draw rounded caps at both ends of the active value arc when ellipse decoration is enabled.
     if radial.bar_decoration == RadialDecoration::Ellipse {
         draw_cap(context, start, color)?;
         draw_cap(context, value_end, color)?;
     }
     set_color(context, color);
+    // Draw separated segments when both step count and gap angle are enabled.
     if radial.angle_sep > 0 && radial.angle_steps > 1 {
         let step = span / f64::from(radial.angle_steps);
+        // Choice: cap each gap at 90% of a step so segments remain visible.
         let gap = f64::from(radial.angle_sep).to_radians().min(step * 0.9);
         let seg_count = (value_span / step).floor() as i32;
         for i in 0..seg_count {
@@ -1232,15 +1538,25 @@ fn draw_radial(
             stroke_arc(context, a, b)?;
         }
         let rem_start = start + dir * f64::from(seg_count) * step;
+        // Choice: draw the trailing partial segment only when larger than `1e-4` radians.
         if (value_end - rem_start).abs() > 1e-4 {
             stroke_arc(context, rem_start, value_end)?;
         }
+    // Draw a single continuous value arc when segmentation is disabled.
     } else {
         stroke_arc(context, start, value_end)?;
     }
     context.restore()
 }
 
+/// Draws clipped text aligned within the given rectangle.
+/// - `context`: Cairo drawing context.
+/// - `text`: string slice to render.
+/// - `rect`: clipping and alignment bounding rectangle.
+/// - `color`: RGB color used to paint the text.
+/// - `size`: font size in Cairo user units.
+/// - `alignment`: horizontal text alignment inside `rect`.
+/// - `vertical`: vertical text alignment inside `rect`.
 fn draw_text(
     context: &Context,
     text: &str,
@@ -1258,15 +1574,21 @@ fn draw_text(
     let left = f64::from(rect.position.x);
     let width = f64::from(rect.size.width);
     let x = match alignment {
+        // Align text flush with the left edge.
         TextAlign::Left => left,
+        // Center text horizontally within the rectangle.
         TextAlign::Center => left + (width - extents.width()) / 2.0,
+        // Align text flush with the right edge.
         TextAlign::Right => left + width - extents.width(),
     };
     let top = f64::from(rect.position.y);
     let height = f64::from(rect.size.height);
     let y = match vertical {
+        // Align the top of the inked bounds with the top edge.
         VerticalAlign::Top => top - extents.y_bearing(),
+        // Center the inked bounds vertically within the rectangle.
         VerticalAlign::Middle => top + (height - extents.height()) / 2.0 - extents.y_bearing(),
+        // Align the bottom of the inked bounds with the bottom edge.
         VerticalAlign::Bottom => top + height - extents.height() - extents.y_bearing(),
     };
     context.move_to(x - extents.x_bearing(), y);
@@ -1275,6 +1597,9 @@ fn draw_text(
     context.restore()
 }
 
+/// Appends an axis-aligned rectangle path to the Cairo context.
+/// - `context`: Cairo drawing context receiving the path.
+/// - `rect`: rectangle position and size to add.
 fn rectangle(context: &Context, rect: Rect) {
     context.rectangle(
         f64::from(rect.position.x),
@@ -1284,6 +1609,9 @@ fn rectangle(context: &Context, rect: Rect) {
     );
 }
 
+/// Sets the Cairo source color from an RGB byte triplet.
+/// - `context`: Cairo drawing context to update.
+/// - `[red, green, blue]`: RGB color channels in `0..=255`.
 fn set_color(context: &Context, [red, green, blue]: Color) {
     context.set_source_rgb(
         f64::from(red) / 255.0,

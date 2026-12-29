@@ -20,6 +20,7 @@ pub(super) struct UpdateMonitor {
 }
 
 impl UpdateMonitor {
+    /// Creates a new shared `UpdateMonitor` starting in `UpdateState::Checking` with no active request or listeners.
     pub fn new() -> Rc<Self> {
         Rc::new(Self {
             state: RefCell::new(UpdateState::Checking),
@@ -28,24 +29,34 @@ impl UpdateMonitor {
         })
     }
 
+    /// Returns a clone of the monitor's current `UpdateState`.
     pub fn state(&self) -> UpdateState {
         self.state.borrow().clone()
     }
 
+    /// Calls `listener` immediately with the current state and keeps it subscribed while it returns `true`.
+    /// - `listener`: callback notified on each `UpdateState` change until it returns `false`.
     pub fn subscribe(&self, listener: impl Fn(&UpdateState) -> bool + 'static) {
         let current = self.state();
+        // Store the listener only if it reports that its UI targets are still alive.
         if listener(&current) {
             self.listeners.borrow_mut().push(Box::new(listener));
         }
     }
 
+    /// Broadcasts `state` to all registered listeners on `self` and drops any that return `false`.
+    /// - `state`: latest `UpdateState` sent to subscribers.
     fn notify(&self, state: &UpdateState) {
+        // Choice: take the listener list temporarily so callbacks do not hold a RefCell borrow.
         let mut listeners = std::mem::take(&mut *self.listeners.borrow_mut());
+        // Retain only listeners that still want future notifications.
         listeners.retain(|listener| listener(state));
         self.listeners.borrow_mut().extend(listeners);
     }
 
+    /// Starts an asynchronous release check on the `Rc` monitor unless one is already running.
     pub fn refresh(self: &Rc<Self>) {
+        // Skip starting a duplicate network check while a request is already in flight.
         if self.in_flight.get() {
             return;
         }
@@ -56,11 +67,14 @@ impl UpdateMonitor {
 
         let monitor = Rc::clone(self);
         glib::MainContext::default().spawn_local(async move {
+            // Choice: run the blocking network fetch on a background thread pool to keep the UI responsive.
             let result = gio::spawn_blocking(updates::fetch_latest_release)
                 .await
                 .unwrap_or_else(|_| Err("Update check task cancelled".into()));
             let next_state = match result {
+                // Store the fetched release when the request succeeds.
                 Ok(release) => UpdateState::Checked(release),
+                // Store the error message when the check fails or is cancelled.
                 Err(error) => UpdateState::Failed(error),
             };
             monitor.in_flight.set(false);
@@ -70,6 +84,9 @@ impl UpdateMonitor {
     }
 }
 
+/// Builds the About button and dismissible update banner bound to `monitor`.
+/// - `window`: parent application window that owns the modal About dialog.
+/// - `monitor`: shared `UpdateMonitor` driving the update dot, tooltip, and banner.
 pub(super) fn build_controls(
     window: &gtk::ApplicationWindow,
     monitor: &Rc<UpdateMonitor>,
@@ -91,6 +108,7 @@ pub(super) fn build_controls(
     let owner = window.downgrade();
     let monitor_click = Rc::clone(monitor);
     about_button.connect_clicked(move |_| {
+        // Open the dialog only if the parent window is still alive.
         if let Some(window) = owner.upgrade() {
             show(&window, &monitor_click);
         }
@@ -118,27 +136,32 @@ pub(super) fn build_controls(
     dismiss_button.set_tooltip_text(Some(tr!(Dismiss)));
     update_banner.append(&dismiss_button);
 
+    // Choice: track the dismissed release tag so dismissing hides only the current version.
     let dismissed_tag: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     {
         let banner = update_banner.downgrade();
         let dismissed = Rc::clone(&dismissed_tag);
         let monitor_dismiss = Rc::clone(monitor);
         dismiss_button.connect_clicked(move |_| {
+            // Remember the currently advertised update tag before hiding the banner.
             if let Some(release) = monitor_dismiss.state().available_update() {
                 *dismissed.borrow_mut() = Some(release.tag.clone());
             }
+            // Hide the banner if it has not been destroyed.
             if let Some(banner) = banner.upgrade() {
                 banner.set_visible(false);
             }
         });
     }
 
+    // Choice: keep weak references so the listener unsubscribes automatically once widgets are dropped.
     let button_ref = about_button.downgrade();
     let dot_ref = update_dot.downgrade();
     let banner_ref = update_banner.downgrade();
     let label_ref = banner_label.downgrade();
     let link_ref = banner_link.downgrade();
     monitor.subscribe(move |state| {
+        // Unsubscribe if any bound control widget has been destroyed.
         let (Some(button), Some(dot), Some(banner), Some(banner_label), Some(banner_link)) = (
             button_ref.upgrade(),
             dot_ref.upgrade(),
@@ -148,6 +171,7 @@ pub(super) fn build_controls(
         ) else {
             return false;
         };
+        // Highlight the button and show the banner when a newer release is available.
         if let Some(release) = state.available_update() {
             dot.set_visible(true);
             button.add_css_class("update-available");
@@ -157,6 +181,7 @@ pub(super) fn build_controls(
             let is_dismissed = dismissed_tag.borrow().as_deref() == Some(release.tag.as_str());
             banner.set_visible(!is_dismissed);
         } else {
+            // Reset indicators and hide the banner when no update is available.
             dot.set_visible(false);
             button.remove_css_class("update-available");
             button.set_tooltip_text(Some(tr!(About)));
@@ -168,11 +193,16 @@ pub(super) fn build_controls(
     (about_button, update_banner)
 }
 
+/// Opens the modal About dialog for `window` and subscribes its status fields to `monitor`.
+/// - `window`: parent application window that owns the modal dialog.
+/// - `monitor`: shared `UpdateMonitor` supplying release check status and refresh actions.
 pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>) {
+    // Choice: retry automatically when reopening the dialog after a previous failure.
     if matches!(monitor.state(), UpdateState::Failed(_)) {
         monitor.refresh();
     }
 
+    // Choice: use a fixed 470 px non-resizable modal width for compact, predictable layout.
     let dialog = create_modal_window(window, tr!(AboutTitle), 470, false, true);
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
@@ -300,11 +330,13 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
 
     let dlg = dialog.downgrade();
     close_btn.connect_clicked(move |_| {
+        // Close the dialog if it is still alive.
         if let Some(dialog) = dlg.upgrade() {
             dialog.close();
         }
     });
 
+    // Choice: hold weak references so the monitor stops updating once the dialog is closed.
     let dialog_ref = dialog.downgrade();
     let version_ref = github_version_label.downgrade();
     let refresh_ref = refresh_button.downgrade();
@@ -313,6 +345,7 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
     let alert_detail_ref = alert_detail.downgrade();
     let alert_link_ref = alert_link.downgrade();
     monitor.subscribe(move |state| {
+        // Unsubscribe if the dialog or any status widget has been dropped.
         let (
             Some(_dialog),
             Some(version_label),
@@ -334,6 +367,7 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
             return false;
         };
         match state {
+            // Show checking status and disable refresh while a request is active.
             UpdateState::Checking => {
                 version_label.set_label(tr!(CheckingUpdates));
                 version_label.remove_css_class("about-version-new");
@@ -342,10 +376,12 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
                 refresh_button.set_sensitive(false);
                 alert_box.set_visible(false);
             }
+            // Re-enable refresh and display whether the latest release is newer or current.
             UpdateState::Checked(release) => {
                 refresh_button.set_sensitive(true);
                 version_label.remove_css_class("status-error");
                 version_label.set_tooltip_text(None);
+                // Emphasize the version and reveal the alert card when an update exists.
                 if release.is_newer_than_current() {
                     version_label.set_label(&release.tag);
                     version_label.add_css_class("about-version-new");
@@ -358,11 +394,13 @@ pub(super) fn show(window: &gtk::ApplicationWindow, monitor: &Rc<UpdateMonitor>)
                     alert_link.set_uri(&release.url);
                     alert_box.set_visible(true);
                 } else {
+                    // Show an up-to-date suffix and hide the alert card when already current.
                     version_label.set_label(&format!("{} · {}", release.tag, tr!(UpToDate)));
                     version_label.remove_css_class("about-version-new");
                     alert_box.set_visible(false);
                 }
             }
+            // Re-enable refresh and attach the error message as a tooltip on failure.
             UpdateState::Failed(error) => {
                 refresh_button.set_sensitive(true);
                 version_label.set_label(tr!(UpdateCheckFailed));

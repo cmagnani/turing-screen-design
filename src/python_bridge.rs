@@ -388,6 +388,8 @@ pub struct LaunchError {
 }
 
 impl LaunchError {
+    /// Creates a `LaunchError` containing a message and no extra details.
+    /// - `message`: human-readable error message.
     pub fn simple(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -401,24 +403,32 @@ struct XhostRootGuard {
 }
 
 impl XhostRootGuard {
+    /// Temporarily grants local `root` access to the X display when needed and returns a guard to revoke it.
+    /// - `elevate`: whether the command will run with elevated privileges.
     fn acquire(elevate: bool) -> Self {
+        // Skip modifying X access control when elevation is not requested.
         if !elevate {
             return Self { revoke: false };
         }
         let has_display = env::var_os("DISPLAY").is_some_and(|value| !value.is_empty());
+        // Do nothing when no X11 display is configured.
         if !has_display {
             return Self { revoke: false };
         }
+        // Bail out cleanly if `xhost` cannot be invoked.
         let Ok(status_out) = Command::new("xhost").output() else {
             return Self { revoke: false };
         };
+        // Leave access control untouched when querying `xhost` fails.
         if !status_out.status.success() {
             return Self { revoke: false };
         }
         let current = String::from_utf8_lossy(&status_out.stdout);
+        // Avoid adding or later revoking access if local `root` is already allowed.
         if xhost_allows_local_root(&current) {
             return Self { revoke: false };
         }
+        // Choice: grant only local `root` via `SI:localuser:root` instead of disabling access control.
         let revoke = Command::new("xhost")
             .arg("+SI:localuser:root")
             .output()
@@ -428,16 +438,21 @@ impl XhostRootGuard {
 }
 
 impl Drop for XhostRootGuard {
+    /// Revokes the temporary X11 local `root` access granted to `self`, if any.
     fn drop(&mut self) {
+        // Only remove the entry if this guard previously added it.
         if self.revoke {
             let _ = Command::new("xhost").arg("-SI:localuser:root").output();
         }
     }
 }
 
+/// Checks whether `xhost` output already grants local `root` access to the X display.
+/// - `output`: standard output text returned by running `xhost`.
 fn xhost_allows_local_root(output: &str) -> bool {
     output.lines().any(|line| {
         let trimmed = line.trim();
+        // Match either an explicit local root entry or globally disabled access control.
         trimmed.eq_ignore_ascii_case("si:localuser:root")
             || trimmed
                 .to_ascii_lowercase()
@@ -451,38 +466,49 @@ pub struct InstallRequest {
     pub folder_name: String,
 }
 
+/// Reports whether the current process is running with effective UID `0`.
 pub fn is_running_as_root() -> bool {
     fs::read_to_string("/proc/self/status")
         .ok()
+        // Choice: check effective UID `0` from `/proc/self/status` rather than adding a libc dependency.
         .is_some_and(|status| parse_effective_uid(&status) == Some(0))
 }
 
+/// Parses the effective user ID from the contents of `/proc/self/status`.
+/// - `status`: raw text read from `/proc/self/status`.
 fn parse_effective_uid(status: &str) -> Option<u32> {
     status
         .lines()
+        // Locate the `Uid:` line in the proc status output.
         .find_map(|line| line.strip_prefix("Uid:"))
+        // Choice: read the second column because `/proc/self/status` orders UIDs as real, effective, saved, filesystem.
         .and_then(|rest| rest.split_whitespace().nth(1))
         .and_then(|euid| euid.parse::<u32>().ok())
 }
 
+/// Collects non-empty display and locale environment variables to forward to child processes.
 fn display_env_pairs() -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     let mut has_xauthority = false;
     for key in DISPLAY_ENV_VARS {
+        // Include only variables that are present and non-empty.
         if let Ok(value) = env::var(key)
             && !value.is_empty()
         {
+            // Track whether an explicit `XAUTHORITY` path is already present.
             if key == "XAUTHORITY" {
                 has_xauthority = true;
             }
             pairs.push((key.to_owned(), value));
         }
     }
+    // Choice: fall back to `$HOME/.Xauthority` when `XAUTHORITY` is unset so elevated X11 apps can authenticate.
     if !has_xauthority
         && let Ok(home) = env::var("HOME")
         && !home.is_empty()
     {
         let candidate = Path::new(&home).join(".Xauthority");
+        // Only pass the fallback authority path when the file exists.
         if candidate.is_file() {
             pairs.push((
                 "XAUTHORITY".to_owned(),
@@ -502,11 +528,16 @@ enum PythonCommand {
 }
 
 impl PythonCommand {
+    /// Returns the launcher mode label and path string corresponding to `self`.
     fn mode_and_bin(&self) -> (&'static str, String) {
         match self {
+            // Map a direct Python executable path to `"bin"` mode.
             Self::Binary(p) => ("bin", p.to_string_lossy().into_owned()),
+            // Map a virtual environment directory to `"venv"` mode.
             Self::VenvDir(p) => ("venv", p.to_string_lossy().into_owned()),
+            // Map a `uv` executable path to `"uv"` mode.
             Self::UvRun(p) => ("uv", p.to_string_lossy().into_owned()),
+            // Map a `poetry` executable path to `"poetry"` mode.
             Self::PoetryRun(p) => ("poetry", p.to_string_lossy().into_owned()),
         }
     }
@@ -520,16 +551,20 @@ struct SystemdDiscovery {
     pythonpath: Option<String>,
 }
 
+/// Returns standard system and user systemd unit directories paired with a user-unit flag.
 fn default_systemd_dirs() -> Vec<(PathBuf, bool)> {
+    // Choice: search `/etc` before `/usr/lib` and `/lib` so administrator overrides take precedence.
     let mut dirs = vec![
         (PathBuf::from("/etc/systemd/system"), false),
         (PathBuf::from("/usr/lib/systemd/system"), false),
         (PathBuf::from("/lib/systemd/system"), false),
     ];
+    // Prefer `XDG_CONFIG_HOME` for user systemd units when it is set and non-empty.
     if let Ok(xdg) = env::var("XDG_CONFIG_HOME")
         && !xdg.is_empty()
     {
         dirs.push((Path::new(&xdg).join("systemd").join("user"), true));
+    // Fall back to `$HOME/.config/systemd/user` when `XDG_CONFIG_HOME` is unavailable.
     } else if let Ok(home) = env::var("HOME")
         && !home.is_empty()
     {
@@ -541,22 +576,31 @@ fn default_systemd_dirs() -> Vec<(PathBuf, bool)> {
     dirs
 }
 
+/// Removes trailing `/` characters from a path string while preserving the root path `"/"`.
+/// - `s`: path string to normalize.
 fn trim_trailing_slash(s: &str) -> &str {
+    // Keep the lone root slash intact instead of trimming it to an empty string.
     if s == "/" {
         s
+    // Strip trailing slashes from non-root paths.
     } else {
         s.trim_end_matches('/')
     }
 }
 
+/// Builds a deduplicated list of normalized target path strings for `root`, including its canonical path.
+/// - `root`: project root directory to match against systemd unit files.
 fn normalized_targets(root: &Path) -> Vec<String> {
     let mut targets = Vec::new();
     let raw = trim_trailing_slash(&root.to_string_lossy()).to_owned();
+    // Add the raw normalized path when it is non-empty.
     if !raw.is_empty() {
         targets.push(raw);
     }
+    // Also match the canonical path so symlinks resolve to the same target.
     if let Ok(canon) = fs::canonicalize(root) {
         let canon_str = trim_trailing_slash(&canon.to_string_lossy()).to_owned();
+        // Avoid duplicating the canonical path when it matches the raw path.
         if !canon_str.is_empty() && !targets.contains(&canon_str) {
             targets.push(canon_str);
         }
@@ -564,52 +608,69 @@ fn normalized_targets(root: &Path) -> Vec<String> {
     targets
 }
 
+/// Discovers systemd service metadata for `root` by scanning the default unit directories.
+/// - `root`: project root directory to match against installed systemd units.
 fn discover_from_systemd(root: &Path) -> SystemdDiscovery {
     discover_from_systemd_dirs(root, &default_systemd_dirs())
 }
 
+/// Discovers systemd service metadata for `root` by scanning the provided unit directories and drop-in configs.
+/// - `root`: project root directory to match against unit contents.
+/// - `dirs`: list of unit directory paths paired with whether each holds user services.
 fn discover_from_systemd_dirs(root: &Path, dirs: &[(PathBuf, bool)]) -> SystemdDiscovery {
     let targets = normalized_targets(root);
+    // Return defaults when there are no valid paths to search for.
     if targets.is_empty() {
         return SystemdDiscovery::default();
     }
     for (dir, is_user) in dirs {
+        // Skip unit directories that cannot be read or do not exist.
         let Ok(entries) = fs::read_dir(dir) else {
             continue;
         };
         let mut service_files: Vec<PathBuf> = entries
             .filter_map(Result::ok)
             .map(|entry| entry.path())
+            // Restrict scanning to `.service` unit files.
             .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("service"))
             .collect();
+        // Choice: sort unit filenames for deterministic discovery order.
         service_files.sort();
         for service_path in service_files {
+            // Ignore unit files that cannot be read as UTF-8 text.
             let Ok(mut combined) = fs::read_to_string(&service_path) else {
                 continue;
             };
+            // Append any matching `.service.d/*.conf` drop-in overrides before parsing.
             if let Some(file_name) = service_path.file_name() {
                 let mut dropin_name = file_name.to_os_string();
                 dropin_name.push(".d");
                 let mut dropin_dirs = vec![dir.join(&dropin_name)];
+                // Include `/etc/systemd/system` drop-ins for vendor-installed units.
                 if dir == Path::new("/usr/lib/systemd/system")
                     || dir == Path::new("/lib/systemd/system")
                 {
                     let etc_dropin = Path::new("/etc/systemd/system").join(&dropin_name);
+                    // Avoid scanning the same drop-in directory twice.
                     if !dropin_dirs.contains(&etc_dropin) {
                         dropin_dirs.push(etc_dropin);
                     }
                 }
                 for dropin_dir in dropin_dirs {
+                    // Skip missing or unreadable drop-in directories.
                     let Ok(drop_entries) = fs::read_dir(&dropin_dir) else {
                         continue;
                     };
                     let mut confs: Vec<PathBuf> = drop_entries
                         .filter_map(Result::ok)
                         .map(|entry| entry.path())
+                        // Only load `.conf` drop-in files.
                         .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("conf"))
                         .collect();
+                    // Choice: sort drop-in files to apply them in systemd lexical order.
                     confs.sort();
                     for conf in confs {
+                        // Append readable drop-in contents separated by a newline.
                         if let Ok(extra) = fs::read_to_string(&conf) {
                             combined.push('\n');
                             combined.push_str(&extra);
@@ -617,6 +678,7 @@ fn discover_from_systemd_dirs(root: &Path, dirs: &[(PathBuf, bool)]) -> SystemdD
                     }
                 }
             }
+            // Return the first unit whose parsed content matches `root`.
             if let Some(mut found) = parse_systemd_unit(&combined, &targets) {
                 found.service_name = service_path
                     .file_name()
@@ -629,25 +691,35 @@ fn discover_from_systemd_dirs(root: &Path, dirs: &[(PathBuf, bool)]) -> SystemdD
     SystemdDiscovery::default()
 }
 
+/// Joins backslash-continued lines in systemd unit content into logical lines.
+/// - `content`: raw systemd unit file text to normalize.
 fn join_systemd_continuations(content: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
     for raw_line in content.lines() {
+        // Choice: strip trailing carriage returns to handle CRLF unit files.
         let line = raw_line.trim_end_matches('\r');
+        // Append continued lines into the buffer until a non-continued line ends them.
         if let Some(prefix) = line.strip_suffix('\\') {
             current.push_str(prefix);
+            // Choice: replace line continuations with a single space, matching systemd parsing.
             current.push(' ');
-        } else {
+        }
+        // Finalize the logical line when no trailing backslash is present.
+        else {
             current.push_str(line);
             lines.push(std::mem::take(&mut current));
         }
     }
+    // Flush any trailing continuation that reached EOF without a closing line.
     if !current.is_empty() {
         lines.push(current);
     }
     lines
 }
 
+/// Splits a shell-like command string into unquoted argument tokens.
+/// - `input`: raw command or environment string to tokenize.
 fn split_shell_tokens(input: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -655,36 +727,48 @@ fn split_shell_tokens(input: &str) -> Vec<String> {
     let mut quote: Option<char> = None;
     let mut in_token = false;
 
+    // Walk character by character while tracking quote and escape state.
     while let Some(ch) = chars.next() {
         match quote {
+            // Close the active quoted segment on a matching quote character.
             Some(q) if ch == q => {
                 quote = None;
             }
+            // Allow backslash escapes inside double quotes.
             Some('"') if ch == '\\' => {
+                // Consume the escaped character when one follows the backslash.
                 if let Some(next) = chars.next() {
                     current.push(next);
                 }
             }
+            // Keep all other characters verbatim inside quotes (including single-quoted backslashes).
             Some(_) => {
                 current.push(ch);
             }
+            // Handle unquoted delimiters, quotes, escapes, and ordinary token characters.
             None => match ch {
+                // Start a quoted segment and mark token active so empty quotes remain a token.
                 '\'' | '"' => {
                     quote = Some(ch);
                     in_token = true;
                 }
+                // Escape the next character outside quotes when present.
                 '\\' => {
+                    // Append the escaped character verbatim if not at end of input.
                     if let Some(next) = chars.next() {
                         current.push(next);
                         in_token = true;
                     }
                 }
+                // Whitespace finishes the current token when one is in progress.
                 c if c.is_whitespace() => {
+                    // Emit only started tokens to collapse consecutive whitespace.
                     if in_token {
                         tokens.push(std::mem::take(&mut current));
                         in_token = false;
                     }
                 }
+                // Append ordinary unquoted characters to the active token.
                 c => {
                     current.push(c);
                     in_token = true;
@@ -692,76 +776,108 @@ fn split_shell_tokens(input: &str) -> Vec<String> {
             },
         }
     }
+    // Emit the final token if the input ended without trailing whitespace.
     if in_token {
         tokens.push(current);
     }
     tokens
 }
 
+/// Parses systemd `Environment=` assignments into key-value pairs.
+/// - `value`: raw value string from a systemd `Environment` directive.
 fn parse_systemd_env_assignments(value: &str) -> Vec<(String, String)> {
     split_shell_tokens(value)
         .into_iter()
         .filter_map(|token| {
+            // Skip tokens that do not contain an `=` separator.
             let (k, v) = token.split_once('=')?;
+            // Reject assignments with an empty variable name.
             if k.is_empty() {
                 None
-            } else {
+            }
+            // Keep valid key-value pairs as owned strings.
+            else {
                 Some((k.to_owned(), v.to_owned()))
             }
         })
         .collect()
 }
 
+/// Checks whether an `ExecStart` command references `target` as a delimited path token.
+/// - `exec`: systemd `ExecStart` command line to scan.
+/// - `target`: target directory or path prefix to search for.
 fn exec_references_target(exec: &str, target: &str) -> bool {
     let mut search_from = 0;
+    // Scan every occurrence because an earlier match may be a substring of another path.
     while let Some(rel) = exec[search_from..].find(target) {
         let start = search_from + rel;
         let end = start + target.len();
+        // Treat the start of the command line as a valid left boundary.
         let before_ok = if start == 0 {
             true
-        } else {
+        }
+        // Choice: accept whitespace, quotes, `=`, and systemd `ExecStart` prefix symbols before `target`.
+        else {
             exec[..start].chars().next_back().is_some_and(|ch| {
                 ch.is_whitespace() || matches!(ch, '\'' | '"' | '=' | '-' | '@' | '+' | '!' | ':')
             })
         };
+        // Treat the end of the command line as a valid right boundary.
         let after_ok = if end == exec.len() {
             true
-        } else {
+        }
+        // Choice: accept path separators, whitespace, quotes, and shell operators after `target`.
+        else {
             exec[end..].chars().next().is_some_and(|ch| {
                 ch == '/' || ch.is_whitespace() || matches!(ch, '\'' | '"' | ';' | '&' | '|')
             })
         };
+        // Return immediately once a properly bounded match is found.
         if before_ok && after_ok {
             return true;
         }
+        // Choice: advance past the match start to inspect any remaining occurrences.
         search_from = start + 1;
     }
     false
 }
 
+/// Returns the final path component of a slash-separated token.
+/// - `token`: command path or argument string to extract the basename from.
 fn path_basename(token: &str) -> &str {
+    // Choice: fall back to the full token when no slash separator is present.
     token.rsplit('/').next().unwrap_or(token)
 }
 
+/// Reports whether `dir` is a standard system binary directory.
+/// - `dir`: directory path entry from a `PATH` environment variable.
 fn is_system_bin_dir(dir: &str) -> bool {
+    // Choice: exclude standard FHS bin and sbin directories from custom-path lookup.
     matches!(
         dir,
         "/usr/local/sbin" | "/usr/local/bin" | "/usr/sbin" | "/usr/bin" | "/sbin" | "/bin"
     )
 }
 
+/// Searches non-system directories in `env_path` for `cmd`, preferring an existing file.
+/// - `cmd`: bare command name to resolve.
+/// - `env_path`: optional colon-separated `PATH` value from the systemd environment.
 fn resolve_non_system_path(cmd: &str, env_path: Option<&str>) -> Option<PathBuf> {
+    // Return early when no `PATH` variable is available.
     let path_str = env_path?;
     let mut first_custom: Option<PathBuf> = None;
     for dir in path_str.split(':') {
         let dir = dir.trim();
+        // Skip empty segments and standard system directories so custom installs take priority.
         if dir.is_empty() || is_system_bin_dir(dir) {
             continue;
         }
         let candidate = Path::new(dir).join(cmd);
+        // Prefer the first candidate that exists as a file on disk.
         if candidate.is_file() {
             return Some(candidate);
         }
+        // Choice: remember the first non-system candidate as a fallback if none are readable.
         if first_custom.is_none() {
             first_custom = Some(candidate);
         }
@@ -769,16 +885,27 @@ fn resolve_non_system_path(cmd: &str, env_path: Option<&str>) -> Option<PathBuf>
     first_custom
 }
 
+/// Resolves a command token to a `PathBuf`, checking non-system `PATH` entries for bare names.
+/// - `cmd`: command token or explicit path to resolve.
+/// - `env_path`: optional colon-separated `PATH` value used when `cmd` has no slash.
 fn resolve_cmd_path(cmd: &str, env_path: Option<&str>) -> PathBuf {
+    // Keep explicit paths containing `/` unchanged.
     if cmd.contains('/') {
         PathBuf::from(cmd)
-    } else if let Some(resolved) = resolve_non_system_path(cmd, env_path) {
+    }
+    // Prefer a matching non-system directory entry when `env_path` provides one.
+    else if let Some(resolved) = resolve_non_system_path(cmd, env_path) {
         resolved
-    } else {
+    }
+    // Choice: fall back to the bare command name when no custom location matches.
+    else {
         PathBuf::from(cmd)
     }
 }
 
+/// Extracts a Python launcher strategy from a shell snippet or wrapper script.
+/// - `snippet`: shell command text or script contents to inspect.
+/// - `env_path`: optional `PATH` value used to resolve bare `uv` or `poetry` binaries.
 fn extract_python_from_shell_snippet(
     snippet: &str,
     env_path: Option<&str>,
@@ -786,33 +913,43 @@ fn extract_python_from_shell_snippet(
     let mut tokens = Vec::new();
     for line in snippet.lines() {
         let trimmed = line.trim_start();
+        // Skip comment lines so commented-out commands are ignored.
         if trimmed.starts_with('#') {
             continue;
         }
+        // Choice: split compound shell statements on `;`, `&`, and `|` before tokenizing.
         for part in line.split([';', '&', '|']) {
             tokens.extend(split_shell_tokens(part));
         }
     }
+    // Choice: prefer explicit virtualenv activation over bare binaries or runners.
     for tok in &tokens {
+        // Require a non-empty prefix before `/bin/activate`.
         if let Some(venv) = tok.strip_suffix("/bin/activate")
             && !venv.is_empty()
         {
             return Some(PythonCommand::VenvDir(PathBuf::from(venv)));
         }
     }
+    // Look next for an explicit Python interpreter path.
     for tok in &tokens {
+        // Only inspect tokens that include a directory separator.
         if tok.contains('/') {
             let base = path_basename(tok);
+            // Ignore `.py` script files whose names happen to start with `python`.
             if base.starts_with("python") && !base.ends_with(".py") {
                 return Some(PythonCommand::Binary(PathBuf::from(tok)));
             }
         }
     }
+    // Fall back to `uv run` or `poetry run` pairs in order of appearance.
     for pair in tokens.windows(2) {
         let base = path_basename(&pair[0]);
+        // Match `uv run` invocations and resolve the `uv` binary path.
         if base == "uv" && pair[1] == "run" {
             return Some(PythonCommand::UvRun(resolve_cmd_path(&pair[0], env_path)));
         }
+        // Match `poetry run` invocations and resolve the `poetry` binary path.
         if base == "poetry" && pair[1] == "run" {
             return Some(PythonCommand::PoetryRun(resolve_cmd_path(&pair[0], env_path)));
         }
@@ -820,19 +957,30 @@ fn extract_python_from_shell_snippet(
     None
 }
 
+/// Reads a small shebang script file from disk for wrapper inspection.
+/// - `path`: filesystem path to the executable script to read.
 fn read_shebang_script(path: &str) -> Option<String> {
+    // Return early if file metadata cannot be queried.
     let meta = fs::metadata(path).ok()?;
+    // Choice: reject non-files and cap reads at 64 KiB to avoid loading large binaries.
     if !meta.is_file() || meta.len() > 64 * 1024 {
         return None;
     }
+    // Return early if the file is unreadable or not valid UTF-8.
     let content = fs::read_to_string(path).ok()?;
+    // Accept only files that start with a shebang line.
     if content.starts_with("#!") {
         Some(content)
-    } else {
+    }
+    // Ignore files that are not shell or interpreter scripts.
+    else {
         None
     }
 }
 
+/// Parses a systemd unit file to extract Python launch details if it targets any path in `targets`.
+/// - `content`: raw systemd unit file text to parse.
+/// - `targets`: normalized installation directory paths to match against the unit.
 fn parse_systemd_unit(content: &str, targets: &[String]) -> Option<SystemdDiscovery> {
     let mut in_service = false;
     let mut working_dir: Option<String> = None;
@@ -841,40 +989,54 @@ fn parse_systemd_unit(content: &str, targets: &[String]) -> Option<SystemdDiscov
 
     for line in join_systemd_continuations(content) {
         let trimmed = line.trim();
+        // Skip empty lines and systemd `#` or `;` comments.
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
             continue;
         }
+        // Track section headers so only `[Service]` directives are collected.
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             in_service = trimmed == "[Service]";
             continue;
         }
+        // Ignore directives outside the `[Service]` section.
         if !in_service {
             continue;
         }
+        // Skip malformed lines without a key-value `=` separator.
         let Some((key, raw_val)) = trimmed.split_once('=') else {
             continue;
         };
         let key = key.trim();
         let val = raw_val.trim();
         match key {
+            // Strip optional systemd `-` prefix and surrounding quotes from `WorkingDirectory`.
             "WorkingDirectory" => {
                 let cleaned = val.trim_start_matches('-').trim_matches('"');
                 working_dir = (!cleaned.is_empty()).then(|| cleaned.to_owned());
             }
+            // Collect `ExecStart` commands, clearing previous entries on an empty reset value.
             "ExecStart" => {
+                // Honor systemd's empty-assignment override semantics to reset prior entries.
                 if val.is_empty() {
                     exec_starts.clear();
-                } else {
+                }
+                // Append non-empty `ExecStart` command lines in order.
+                else {
                     exec_starts.push(val.to_owned());
                 }
             }
+            // Collect `Environment` assignments, clearing previous entries on an empty reset value.
             "Environment" => {
+                // Honor systemd's empty-assignment override semantics to reset prior entries.
                 if val.is_empty() {
                     env_entries.clear();
-                } else {
+                }
+                // Parse and append all key-value assignments on this line.
+                else {
                     env_entries.extend(parse_systemd_env_assignments(val));
                 }
             }
+            // Ignore unrelated `[Service]` directives.
             _ => {}
         }
     }
@@ -888,6 +1050,7 @@ fn parse_systemd_unit(content: &str, targets: &[String]) -> Option<SystemdDiscov
     let exec_matches = exec_starts
         .iter()
         .any(|exec| targets.iter().any(|t| exec_references_target(exec, t)));
+    // Ignore units whose `WorkingDirectory` and `ExecStart` do not reference any target path.
     if !wd_matches && !exec_matches {
         return None;
     }
@@ -896,20 +1059,27 @@ fn parse_systemd_unit(content: &str, targets: &[String]) -> Option<SystemdDiscov
     let mut virtual_env: Option<String> = None;
     let mut env_path: Option<String> = None;
     for (k, v) in env_entries {
+        // Ignore empty environment values so they do not override earlier entries.
         if v.is_empty() {
             continue;
         }
         match k.as_str() {
+            // Track Python module search path override.
             "PYTHONPATH" => pythonpath = Some(v),
+            // Track active virtual environment directory.
             "VIRTUAL_ENV" => virtual_env = Some(v),
+            // Track custom `PATH` for resolving non-system tools.
             "PATH" => env_path = Some(v),
+            // Ignore unrelated environment variables.
             _ => {}
         }
     }
 
     let mut command: Option<PythonCommand> = None;
+    // Choice: inspect the final `ExecStart`, which represents the active command after overrides.
     if let Some(last_exec) = exec_starts.last() {
         let mut tokens = split_shell_tokens(last_exec);
+        // Strip leading systemd executable modifiers from the first token.
         if let Some(first) = tokens.first_mut() {
             let stripped = first
                 .trim_start_matches(['-', '@', '+', '!', ':'])
@@ -917,51 +1087,73 @@ fn parse_systemd_unit(content: &str, targets: &[String]) -> Option<SystemdDiscov
             *first = stripped;
         }
         let mut idx = 0;
+        // Skip leading `env` wrappers and inline `KEY=VALUE` assignments to find the executable.
         while idx < tokens.len() {
             let base = path_basename(&tokens[idx]);
+            // Advance past `env` and any variable assignments before its command argument.
             if base == "env" {
                 idx += 1;
+                // Skip `NAME=VALUE` pairs that are not option flags.
                 while idx < tokens.len() && tokens[idx].contains('=') && !tokens[idx].starts_with('-') {
                     idx += 1;
                 }
                 continue;
             }
+            // Skip standalone inline environment assignments that are not absolute paths.
             if tokens[idx].contains('=') && !tokens[idx].starts_with('/') {
                 idx += 1;
                 continue;
             }
             break;
         }
+        // Classify the executable token and its arguments into a `PythonCommand`.
         if let Some(cmd) = tokens.get(idx) {
             let rest = &tokens[idx + 1..];
             let base = path_basename(cmd);
+            // Detect `uv run` launchers.
             if base == "uv" && rest.iter().any(|a| a == "run") {
                 command = Some(PythonCommand::UvRun(resolve_cmd_path(
                     cmd,
                     env_path.as_deref(),
                 )));
-            } else if base == "poetry" && rest.iter().any(|a| a == "run") {
+            }
+            // Detect `poetry run` launchers.
+            else if base == "poetry" && rest.iter().any(|a| a == "run") {
                 command = Some(PythonCommand::PoetryRun(resolve_cmd_path(
                     cmd,
                     env_path.as_deref(),
                 )));
-            } else if base.starts_with("python") {
+            }
+            // Handle direct Python interpreter invocations.
+            else if base.starts_with("python") {
+                // Keep explicit interpreter paths unchanged.
                 if cmd.contains('/') {
                     command = Some(PythonCommand::Binary(PathBuf::from(cmd)));
-                } else if let Some(venv) = virtual_env.as_deref() {
+                }
+                // Choice: prefer `VIRTUAL_ENV` when `ExecStart` invokes a bare Python name.
+                else if let Some(venv) = virtual_env.as_deref() {
                     command = Some(PythonCommand::VenvDir(PathBuf::from(venv)));
-                } else if let Some(resolved) = resolve_non_system_path(cmd, env_path.as_deref()) {
+                }
+                // Resolve bare Python names through non-system `PATH` entries when possible.
+                else if let Some(resolved) = resolve_non_system_path(cmd, env_path.as_deref()) {
                     command = Some(PythonCommand::Binary(resolved));
-                } else if base != "python" && base != "python3" {
+                }
+                // Choice: keep versioned interpreter names like `python3.11` even without a custom path.
+                else if base != "python" && base != "python3" {
                     command = Some(PythonCommand::Binary(PathBuf::from(cmd)));
                 }
-            } else if matches!(base, "sh" | "bash" | "zsh" | "dash") {
+            }
+            // Inspect inline `-c` snippets executed through common POSIX shells.
+            else if matches!(base, "sh" | "bash" | "zsh" | "dash") {
+                // Only inspect the argument immediately following `-c`.
                 if let Some(c_pos) = rest.iter().position(|a| a == "-c")
                     && let Some(snippet) = rest.get(c_pos + 1)
                 {
                     command = extract_python_from_shell_snippet(snippet, env_path.as_deref());
                 }
-            } else if cmd.contains('/')
+            }
+            // Inspect wrapper scripts referenced by path when they carry a shebang.
+            else if cmd.contains('/')
                 && let Some(script) = read_shebang_script(cmd)
             {
                 command = extract_python_from_shell_snippet(&script, env_path.as_deref());
@@ -969,6 +1161,7 @@ fn parse_systemd_unit(content: &str, targets: &[String]) -> Option<SystemdDiscov
         }
     }
 
+    // Choice: fall back to `VIRTUAL_ENV` when `ExecStart` did not yield a Python command.
     if command.is_none()
         && let Some(venv) = virtual_env
     {
@@ -989,25 +1182,35 @@ pub fn build_command(request: &InstallRequest, elevate: bool) -> Command {
     build_command_with_discovery(request, elevate, &systemd)
 }
 
+/// Builds the shell command to install and apply a theme using discovered systemd metadata.
+/// - `request`: installation request containing target root, staged directory, and folder name.
+/// - `elevate`: whether to execute the command through `pkexec`.
+/// - `systemd`: discovered systemd service name, Python launcher, and `PYTHONPATH`.
 fn build_command_with_discovery(
     request: &InstallRequest,
     elevate: bool,
     systemd: &SystemdDiscovery,
 ) -> Command {
     let mut env_pairs = display_env_pairs();
+    // Forward the discovered systemd unit name under the appropriate user or system key.
     if let Some(svc) = &systemd.service_name {
+        // Distinguish user units from system units for the install script.
         let key = if systemd.is_user_service {
             "TURING_SYSTEMD_USER_SERVICE"
-        } else {
+        }
+        // Use the system-level service variable otherwise.
+        else {
             "TURING_SYSTEMD_SERVICE"
         };
         env_pairs.push((key.to_owned(), svc.clone()));
     }
+    // Pass the discovered Python launcher mode and binary path when present.
     if let Some(py_cmd) = &systemd.command {
         let (mode, bin) = py_cmd.mode_and_bin();
         env_pairs.push(("TURING_PYTHON_MODE".to_owned(), mode.to_owned()));
         env_pairs.push(("TURING_PYTHON_BIN".to_owned(), bin));
     }
+    // Choice: preserve an existing `PYTHONPATH` from the caller environment instead of overwriting it.
     if let Some(pp) = &systemd.pythonpath
         && !env_pairs.iter().any(|(k, _)| k == "PYTHONPATH")
     {
@@ -1016,11 +1219,16 @@ fn build_command_with_discovery(
     build_command_with_env(request, elevate, &env_pairs)
 }
 
+/// Constructs the `Command` invocation for the install script with explicit environment variables.
+/// - `request`: installation request providing positional script arguments.
+/// - `elevate`: whether to elevate via `pkexec env` instead of running `/bin/sh` directly.
+/// - `env_pairs`: key-value environment pairs to pass to the script process.
 fn build_command_with_env(
     request: &InstallRequest,
     elevate: bool,
     env_pairs: &[(String, String)],
 ) -> Command {
+    // Choice: pass all pairs through `pkexec env` when elevating because `pkexec` strips inherited env vars.
     let mut command = if elevate {
         let mut cmd = Command::new("pkexec");
         cmd.arg("env");
@@ -1029,9 +1237,12 @@ fn build_command_with_env(
         }
         cmd.arg("/bin/sh");
         cmd
-    } else {
+    }
+    // When running without elevation, inherit display vars and override only bridge-specific keys.
+    else {
         let mut cmd = Command::new("/bin/sh");
         for (key, value) in env_pairs {
+            // Forward only Turing discovery variables and `PYTHONPATH` on non-elevated runs.
             if matches!(
                 key.as_str(),
                 "TURING_PYTHON_MODE"
@@ -1062,21 +1273,33 @@ struct ScriptMarkers {
     installed_theme: Option<String>,
 }
 
+/// Parses structured `TURING_*` marker lines emitted on `stdout` by the install script.
+/// - `stdout`: captured standard output from the install script.
 fn parse_script_markers(stdout: &str) -> ScriptMarkers {
     let mut markers = ScriptMarkers::default();
     for line in stdout.lines() {
         let trimmed = line.trim();
+        // Record the non-empty apply method reported by the script.
         if let Some(val) = trimmed.strip_prefix("TURING_METHOD=") {
             markers.method = (!val.is_empty()).then(|| val.to_owned());
-        } else if let Some(val) = trimmed.strip_prefix("TURING_SERVICE=") {
+        }
+        // Record the non-empty restarted service name reported by the script.
+        else if let Some(val) = trimmed.strip_prefix("TURING_SERVICE=") {
             markers.service = (!val.is_empty()).then(|| val.to_owned());
-        } else if let Some(val) = trimmed.strip_prefix("TURING_INSTALLED_THEME=") {
+        }
+        // Record the non-empty installed theme folder name reported by the script.
+        else if let Some(val) = trimmed.strip_prefix("TURING_INSTALLED_THEME=") {
             markers.installed_theme = (!val.is_empty()).then(|| val.to_owned());
         }
     }
     markers
 }
 
+/// Converts the script exit status and output into a localized success message or `LaunchError`.
+/// - `code`: optional process exit code (`None` when terminated by a signal).
+/// - `stdout`: captured standard output containing optional marker lines.
+/// - `stderr`: captured standard error output for failure diagnostics.
+/// - `folder_name`: fallback theme folder name when no `TURING_INSTALLED_THEME` marker is present.
 fn classify_exit(
     code: Option<i32>,
     stdout: &str,
@@ -1084,34 +1307,50 @@ fn classify_exit(
     folder_name: &str,
 ) -> Result<String, LaunchError> {
     match code {
+        // Translate successful exit into a message matching the reported apply method.
         Some(0) => {
             let markers = parse_script_markers(stdout);
+            // Choice: fall back to the requested folder name if the script omitted the marker.
             let installed = markers.installed_theme.as_deref().unwrap_or(folder_name);
             match markers.method.as_deref() {
+                // Report a service restart for systemd, OpenRC, or user-systemd methods.
                 Some("systemd") | Some("openrc") | Some("user-systemd") => {
+                    // Include the service name when the script reported one.
                     if let Some(service) = markers.service.as_deref() {
                         Ok(tr!(
                             PythonServiceRestarted,
                             name = installed,
                             service = service
                         ))
-                    } else {
+                    }
+                    // Fall back to the config-updated message when no service name was emitted.
+                    else {
                         Ok(tr!(PythonConfigUpdated, name = installed))
                     }
                 }
+                // Report config-only updates when no driver was started or restarted.
                 Some("config-only") => Ok(tr!(PythonConfigUpdated, name = installed)),
+                // Default to the generic launched message for direct runs or unknown markers.
                 _ => Ok(tr!(PythonLaunched, name = installed)),
             }
         }
+        // Exit code 66 signals a missing target path.
         Some(66) => Err(LaunchError::simple(tr!(PythonMissingPath))),
+        // Exit code 126 indicates the user cancelled privilege elevation.
         Some(126) => Err(LaunchError::simple(tr!(PythonElevationCancelled))),
+        // Exit code 127 indicates privilege elevation failed to run the command.
         Some(127) => Err(LaunchError::simple(tr!(PythonElevationFailed))),
+        // Build a detailed error for any other exit code or signal termination.
         other => {
+            // Choice: prefer non-empty `stderr` over `stdout` for failure diagnostics.
             let raw = if !stderr.trim().is_empty() {
                 stderr.trim()
-            } else {
+            }
+            // Fall back to `stdout` when `stderr` is empty.
+            else {
                 stdout.trim()
             };
+            // Choice: surface the last non-empty output line as the concise error summary.
             let detail = raw
                 .lines()
                 .rev()
@@ -1119,9 +1358,12 @@ fn classify_exit(
                 .find(|line| !line.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| match other {
+                    // Include the numeric exit code when available.
                     Some(c) => format!("exit code {c}"),
+                    // Report signal termination when no exit code exists.
                     None => "terminated by signal".to_owned(),
                 });
+            // Attach full output only when it provides more context than the single summary line.
             let details = (!raw.is_empty() && raw != detail).then(|| raw.to_owned());
             Err(LaunchError {
                 message: tr!(PythonLaunchError, error = detail),
@@ -1131,20 +1373,27 @@ fn classify_exit(
     }
 }
 
+/// Installs the staged theme into the target root and launches or restarts the Python driver.
+/// - `request`: installation request specifying root, staged directory, and folder name.
+/// - `_staging_guard`: temporary directory guard that keeps staged files alive until completion.
 pub fn run_install_and_test(
     request: InstallRequest,
     _staging_guard: tempfile::TempDir,
 ) -> Result<String, LaunchError> {
     let elevate = !is_running_as_root();
     let systemd = discover_from_systemd(&request.root);
+    // Choice: grant temporary `xhost` access only when elevating without a discovered systemd service.
     let _xhost_guard = XhostRootGuard::acquire(elevate && systemd.service_name.is_none());
     let mut command = build_command_with_discovery(&request, elevate, &systemd);
     match command.output() {
+        // Inspect script output and perform any deferred user-systemd restart.
         Ok(output) => {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);
+            // Check for deferred restart markers only after the install script succeeds.
             if output.status.code() == Some(0) {
                 let markers = parse_script_markers(&stdout);
+                // Choice: restart user systemd units outside `pkexec` so the user session bus is reachable.
                 if markers.method.as_deref() == Some("user-systemd")
                     && let Some(svc) = markers.service.as_deref()
                 {
@@ -1156,14 +1405,17 @@ pub fn run_install_and_test(
                         .args(["--user", "restart", "--", svc])
                         .output()
                     {
+                        // Report success when `systemctl --user restart` exits cleanly.
                         Ok(restart_out) if restart_out.status.success() => Ok(tr!(
                             PythonServiceRestarted,
                             name = installed,
                             service = svc
                         )),
+                        // Log and classify non-zero exit statuses from `systemctl --user restart`.
                         Ok(restart_out) => {
                             let r_out = String::from_utf8_lossy(&restart_out.stdout);
                             let r_err = String::from_utf8_lossy(&restart_out.stderr);
+                            // Log `stderr` when present to aid debugging failed user service restarts.
                             if !r_err.trim().is_empty() {
                                 eprintln!(
                                     "systemctl --user restart {svc} failed:\n{}",
@@ -1172,6 +1424,7 @@ pub fn run_install_and_test(
                             }
                             classify_exit(restart_out.status.code(), &r_out, &r_err, installed)
                         }
+                        // Return a launch error when `systemctl` cannot be spawned.
                         Err(error) => {
                             Err(LaunchError::simple(tr!(PythonLaunchError, error = error)))
                         }
@@ -1179,14 +1432,17 @@ pub fn run_install_and_test(
                 }
             }
             let result = classify_exit(output.status.code(), &stdout, &stderr, &request.folder_name);
+            // Log full `stderr` on failure to preserve diagnostic details.
             if result.is_err() && !stderr.trim().is_empty() {
                 eprintln!("turing install/restart failed:\n{}", stderr.trim());
             }
             result
         }
+        // Map missing `pkexec` during elevated execution to the elevation-unavailable error.
         Err(error) if elevate && error.kind() == io::ErrorKind::NotFound => {
             Err(LaunchError::simple(tr!(PythonElevationUnavailable)))
         }
+        // Report any other command spawn failure.
         Err(error) => Err(LaunchError::simple(tr!(PythonLaunchError, error = error))),
     }
 }

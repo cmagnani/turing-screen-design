@@ -12,11 +12,17 @@ pub enum Scenario {
 impl Scenario {
     pub const ALL: [Self; 4] = [Self::Idle, Self::Load, Self::Maximum, Self::Live];
 
+    /// Returns the localized display label for this `Scenario`.
     pub fn label(self) -> &'static str {
+        // Map each scenario variant to its localized preview label.
         match self {
+            // Use the idle preview label.
             Self::Idle => tr!(PreviewIdle),
+            // Use the load preview label.
             Self::Load => tr!(PreviewLoad),
+            // Use the maximum preview label.
             Self::Maximum => tr!(PreviewMaximum),
+            // Use the live preview label.
             Self::Live => tr!(PreviewLive),
         }
     }
@@ -145,8 +151,11 @@ impl Metric {
         Self::WeatherDescription,
     ];
 
+    /// Returns the static `Spec` metadata entry for this `Metric`.
     fn spec(self) -> Spec {
+        // Choice: centralize metadata in a single lookup table covering all metrics.
         match self {
+            // Core usage percentages.
             Self::Cpu => spec!(
                 MetricCpu,
                 "CPU",
@@ -180,6 +189,7 @@ impl Metric {
                 100,
                 All
             ),
+            // CPU load averages, temperatures, and fans.
             Self::CpuLoad1 => spec!(
                 MetricCpuLoad1,
                 "Charge CPU 1m",
@@ -213,6 +223,7 @@ impl Metric {
                 100,
                 Text
             ),
+            // Choice: disable radial rendering for CPU frequency values.
             Self::CpuFrequency => spec!(
                 MetricCpuFrequency,
                 "Fréq. CPU",
@@ -268,6 +279,7 @@ impl Metric {
                 100,
                 All
             ),
+            // GPU memory and frame rate metrics.
             Self::GpuMemoryUsed => spec!(
                 MetricGpuMemoryUsed,
                 "VRAM utilisée",
@@ -301,6 +313,7 @@ impl Metric {
                 100,
                 All
             ),
+            // Choice: disable radial rendering for GPU frequency values.
             Self::GpuFrequency => spec!(
                 MetricGpuFrequency,
                 "Fréq. GPU",
@@ -323,6 +336,7 @@ impl Metric {
                 144,
                 All
             ),
+            // RAM usage metrics.
             Self::RamUsed => spec!(
                 MetricRamUsed,
                 "RAM utilisée",
@@ -356,6 +370,7 @@ impl Metric {
                 100,
                 Text
             ),
+            // Choice: exclude plain text presentation for swap percentage.
             Self::SwapPercent => spec!(
                 MetricSwapPercent,
                 "Swap %",
@@ -367,6 +382,7 @@ impl Metric {
                 100,
                 WithoutText
             ),
+            // Disk usage metrics.
             Self::DiskPercent => spec!(
                 MetricDiskPercent,
                 "Disque %",
@@ -411,6 +427,7 @@ impl Metric {
                 100,
                 Text
             ),
+            // Choice: allow only text and history graphs for Ethernet throughput rates.
             Self::EthernetDownload => spec!(
                 MetricEthernetDownload,
                 "Ethernet ↓",
@@ -455,6 +472,7 @@ impl Metric {
                 100,
                 Text
             ),
+            // Choice: allow only text and history graphs for Wi-Fi throughput rates.
             Self::WifiDownload => spec!(
                 MetricWifiDownload,
                 "Wi-Fi ↓",
@@ -499,6 +517,7 @@ impl Metric {
                 100,
                 Text
             ),
+            // Network latency metric.
             Self::Ping => spec!(
                 MetricPing,
                 "Ping",
@@ -510,6 +529,7 @@ impl Metric {
                 150,
                 All
             ),
+            // Date and time metrics; date uses a localized sample string.
             Self::Date => spec!(
                 MetricDate,
                 "Date",
@@ -532,6 +552,7 @@ impl Metric {
                 100,
                 Text
             ),
+            // System uptime metrics; formatted uptime uses a localized sample string.
             Self::Uptime => spec!(
                 MetricUptime,
                 "Uptime",
@@ -554,6 +575,7 @@ impl Metric {
                 100,
                 Text
             ),
+            // Weather metrics.
             Self::WeatherTemperature => spec!(
                 MetricWeatherTemperature,
                 "Météo temp.",
@@ -612,56 +634,83 @@ impl Metric {
         }
     }
 
+    /// Returns the localized display label for this `Metric`.
     pub fn label(self) -> &'static str {
         i18n::text(self.spec().message)
     }
+    /// Returns the stable serialization key used in project files for this `Metric`.
     pub fn project_key(self) -> &'static str {
-        // Version 1 project files use the original French captions as identifiers.
+        // Choice: version 1 project files use the original French captions as identifiers.
         self.spec().project_key
     }
 
+    /// Returns the theme data path segments identifying this `Metric`.
     pub fn path(self) -> &'static [&'static str] {
         self.spec().path
     }
+    /// Returns the top-level group name derived from the first path segment of this `Metric`.
     pub fn group(self) -> &'static str {
+        // Choice: reuse the first path segment so group names stay aligned with theme keys.
         self.path()[0]
     }
+    /// Returns the maximum reference scale value used to plot this `Metric`.
     pub fn scale_max(self) -> i32 {
         self.spec().max
     }
+    /// Returns the simulated preview text for this `Metric` under a given `Scenario`.
+    /// - `scenario`: preview scenario selecting idle, normal, live, or maximum text.
     pub fn simulated_text(self, scenario: Scenario) -> &'static str {
+        // Select simulated text according to the active preview scenario.
         match scenario {
+            // Prefer idle sample text when defined, otherwise fall back to the default sample.
             Scenario::Idle => self
                 .idle_sample()
                 .map_or_else(|| self.spec().sample, |(text, _)| text),
+            // Choice: reuse the default sample text for both load and live preview modes.
             Scenario::Load | Scenario::Live => self.spec().sample,
+            // Use localized worst-case text for date and uptime, or the metric's fitting text.
             Scenario::Maximum => match self {
+                // Use the localized maximum-width date sample.
                 Self::Date => tr!(DateFitting),
+                // Use the localized maximum-width uptime sample.
                 Self::Uptime => tr!(UptimeFitting),
+                // Fall back to the static fitting string for all other metrics.
                 _ => self.fitting_text(),
             },
         }
     }
+    /// Returns the worst-case sample string used to size text bounds for this `Metric`.
     pub fn fitting_text(self) -> &'static str {
         self.spec().fitting
     }
 
+    /// Returns the simulated numeric value for this `Metric` for a scenario and presentation.
+    /// - `scenario`: preview scenario selecting idle, normal, live, or maximum value.
+    /// - `style`: presentation style controlling whether the value is truncated.
     pub fn simulated_value(self, scenario: Scenario, style: Presentation) -> f64 {
+        // Resolve the raw simulated value based on the preview scenario.
         let value = match scenario {
+            // Prefer the idle numeric sample when defined, otherwise fall back to the default.
             Scenario::Idle => self
                 .idle_sample()
                 .map_or_else(|| self.spec().number, |(_, value)| value),
+            // Choice: reuse the default numeric sample for both load and live preview modes.
             Scenario::Load | Scenario::Live => self.spec().number,
+            // Use the metric's maximum scale value in maximum preview mode.
             Scenario::Maximum => f64::from(self.scale_max()),
         };
+        // Choice: truncate bar values to whole steps to match discrete bar rendering.
         if style == Presentation::Bar {
             value.trunc()
+        // Keep the fractional value for non-bar presentations.
         } else {
             value
         }
     }
 
+    /// Returns an optional idle text and numeric sample pair for this `Metric`.
     fn idle_sample(self) -> Option<(&'static str, f64)> {
+        // Choice: provide lighter idle overrides only for dynamic metrics that change at rest.
         Some(match self {
             Self::Cpu => ("5%", 5.0),
             Self::Gpu => ("2%", 2.0),
@@ -686,39 +735,59 @@ impl Metric {
             | Self::EthernetUpload
             | Self::WifiDownload
             | Self::WifiUpload => ("0 B/s", 0.0),
+            // Return `None` for metrics without a distinct idle override.
             _ => return None,
         })
     }
 
+    /// Returns the theme configuration key for this `Metric` under the given `Presentation`.
+    /// - `style`: presentation style whose corresponding theme key is requested.
     pub fn key(self, style: Presentation) -> &'static str {
+        // Map each presentation style to its corresponding theme key.
         match style {
+            // Use the metric-specific key for plain value text.
             Presentation::Value => self.spec().value_key,
+            // Use the shared bar graph key.
             Presentation::Bar => "GRAPH",
+            // Use the shared radial gauge key.
             Presentation::Radial => "RADIAL",
+            // Use the shared history line graph key.
             Presentation::History => "LINE_GRAPH",
         }
     }
 
+    /// Reports whether this `Metric` supports rendering in the given `Presentation`.
+    /// - `style`: presentation style to check for compatibility.
     pub fn supports(self, style: Presentation) -> bool {
+        // Check compatibility against the metric's allowed format set.
         match self.spec().formats {
+            // Allow every presentation style.
             Formats::All => true,
-            // Upstream 3.10 gives its radial renderer a string for CPU frequency.
+            // Choice: upstream 3.10 gives its radial renderer a string for CPU frequency.
             Formats::WithoutCircle => style != Presentation::Radial,
+            // Exclude plain value text presentation.
             Formats::WithoutText => style != Presentation::Value,
+            // Allow only plain value text and history line graph presentations.
             Formats::TextAndHistory => matches!(style, Presentation::Value | Presentation::History),
+            // Allow only plain value text presentation.
             Formats::Text => style == Presentation::Value,
         }
     }
 
+    /// Returns the default `Presentation` style for this `Metric`.
     pub fn default_presentation(self) -> Presentation {
+        // Choice: prefer plain value text when supported, otherwise fall back to a bar graph.
         if self.supports(Presentation::Value) {
             Presentation::Value
+        // Fall back to bar presentation when text value is unsupported.
         } else {
             Presentation::Bar
         }
     }
 
+    /// Returns the default polling interval in seconds for this `Metric`.
     pub fn default_interval(self) -> i32 {
+        // Choice: poll weather every 5 minutes and all other metrics every second.
         if self.group() == "WEATHER" { 300 } else { 1 }
     }
 }

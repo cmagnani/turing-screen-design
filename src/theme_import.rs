@@ -18,31 +18,44 @@ pub struct ImportedTheme {
     pub skipped: usize,
 }
 
+/// Returns whether `path` refers to a directory or a YAML theme file.
+/// - `path`: filesystem path to check.
 pub fn is_theme(path: &Path) -> bool {
     path.is_dir()
         || path
             .extension()
+            // Choice: accept both `.yaml` and `.yml` case-insensitively.
             .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
 }
 
+/// Loads a theme or embedded editable project from a file or theme directory.
+/// - `path`: path to a YAML file or a directory containing `theme.yaml`.
 pub fn load(path: &Path) -> Result<ImportedTheme, String> {
+    // Resolve directories to their default `theme.yaml` entry file.
     let path = if path.is_dir() {
         path.join("theme.yaml")
+    // Otherwise use the provided file path directly.
     } else {
         path.to_owned()
     };
+    // Fail early if the resolved path does not point to a regular file.
     if !path.is_file() {
         return Err(tr!(MissingThemeYaml).into());
     }
     let mut source = String::new();
+    // Choice: cap YAML reads at 2 MiB to bound memory usage on untrusted files.
     const MAX_YAML_BYTES: u64 = 2 * 1024 * 1024;
     File::open(&path)
+        // Choice: read one extra byte to detect files exceeding `MAX_YAML_BYTES`.
         .and_then(|file| file.take(MAX_YAML_BYTES + 1).read_to_string(&mut source))
         .map_err(|error| tr!(ReadYamlError, error = error))?;
+    // Reject files that exceeded the maximum allowed size.
     if source.len() as u64 > MAX_YAML_BYTES {
         return Err(tr!(ThemeYamlTooLarge).into());
     }
+    // Choice: fall back to `.` when `path` has no parent directory.
     let assets = path.parent().unwrap_or_else(|| Path::new("."));
+    // Prefer restoring an embedded editable project when present in the YAML.
     if let Some(project) = crate::export::restore_editable_project(&source, assets) {
         return Ok(ImportedTheme {
             name: project.name().or_else(|| infer_theme_name(&path)),
@@ -52,6 +65,7 @@ pub fn load(path: &Path) -> Result<ImportedTheme, String> {
     }
     let documents =
         YamlLoader::load_from_str(&source).map_err(|error| tr!(InvalidYaml, error = error))?;
+    // Require exactly one YAML document in the theme file.
     let [root] = documents.as_slice() else {
         return Err(tr!(SingleThemeYaml).into());
     };
@@ -60,11 +74,15 @@ pub fn load(path: &Path) -> Result<ImportedTheme, String> {
     Ok(imported)
 }
 
+/// Derives a sanitized theme name from a theme file path or its parent folder.
+/// - `path`: path to the loaded YAML theme file.
 fn infer_theme_name(path: &Path) -> Option<String> {
+    // Choice: canonicalize so relative paths like `.` still expose a folder name.
     let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let stem = resolved
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned());
+    // Use the parent directory name when the file itself is generically named `theme`.
     if stem
         .as_deref()
         .is_some_and(|s| s.eq_ignore_ascii_case("theme"))
@@ -78,8 +96,12 @@ fn infer_theme_name(path: &Path) -> Option<String> {
     stem.and_then(|s| crate::project::sanitize_name(&s))
 }
 
+/// Converts a parsed Turing Smart Screen YAML document into an `ImportedTheme`.
+/// - `root`: root YAML node of the theme document.
+/// - `assets`: directory used to resolve relative image asset paths.
 fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     let display = &root["display"];
+    // Require at least one recognized top-level section before importing.
     if display.as_hash().is_none()
         && !["static_images", "static_text", "STATS"]
             .into_iter()
@@ -87,12 +109,18 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     {
         return Err(tr!(NotTuringTheme).into());
     }
+    // Choice: default missing display size to `3.5` inches.
     let diagonal = match &display["DISPLAY_SIZE"] {
+        // Missing or null values fall back to the common 3.5-inch screen.
         Yaml::BadValue | Yaml::Null => String::from("3.5"),
+        // Accept string and floating-point display sizes as written.
         Yaml::String(size) | Yaml::Real(size) => size.clone(),
+        // Convert integer display sizes to text for profile lookup.
         Yaml::Integer(size) => size.to_string(),
+        // Reject any other YAML node type as an invalid screen specification.
         _ => return Err(tr!(InvalidThemeScreen).into()),
     };
+    // Choice: default missing orientation to `"portrait"`.
     let orientation = display["DISPLAY_ORIENTATION"]
         .as_str()
         .unwrap_or("portrait");
@@ -108,10 +136,13 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     let mut items = Vec::new();
     let background =
         import_static_images(&root["static_images"], assets, screen, &mut items, &mut skipped)?;
+    // Import static text labels when the section is a YAML mapping.
     if let Some(labels) = root["static_text"].as_hash() {
         for entry in labels.values() {
+            // Keep valid labels and count entries that fail validation or clipping.
             if let Some(item) = import_label(entry, screen) {
                 items.push(item);
+            // Track skipped labels for the import summary.
             } else {
                 skipped += 1;
             }
@@ -123,17 +154,21 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     for metric in Metric::ALL {
         let path = metric.path();
         let sensor = path.iter().fold(stats, |node, key| &node[*key]);
+        // CPU metrics store `INTERVAL` under their sub-group rather than `STATS.CPU`.
         let timing = if metric.group() == "CPU" && path.len() >= 2 {
             &stats["CPU"][path[1]]
+        // Other metric groups store `INTERVAL` directly on the group node.
         } else {
             &stats[metric.group()]
         };
         let interval = positive(timing, "INTERVAL");
         for style in Presentation::ALL {
+            // Skip presentation styles that this metric does not support.
             if !metric.supports(style) {
                 continue;
             }
             let entry = &sensor[metric.key(style)];
+            // Import the metric item when explicitly enabled and geometry is valid.
             if enabled(entry)
                 && let Some(item) = import_measure(entry, screen, metric, style, interval)
             {
@@ -143,6 +178,7 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
         }
     }
     let legacy_gpu_memory = &stats["GPU"]["MEMORY"]["TEXT"];
+    // Support legacy `GPU.MEMORY.TEXT` only when no `GpuMemoryUsed` value was already imported.
     if enabled(legacy_gpu_memory)
         && !items.iter().any(|item| {
             matches!(
@@ -166,6 +202,7 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
         (Presentation::History, "LINE_GRAPH"),
     ] {
         let legacy_ping = &stats["NET"]["PING"][key];
+        // Support legacy `NET.PING` entries when the corresponding style was not already imported.
         if enabled(legacy_ping)
             && !items
                 .iter()
@@ -182,15 +219,19 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
             remaining -= 1;
         }
     }
+    // Import user-defined metrics under `STATS.CUSTOM` when present.
     if let Some(custom) = stats["CUSTOM"].as_hash() {
         let group_interval = positive(&stats["CUSTOM"], "INTERVAL");
         for (name_node, node) in custom {
+            // Skip custom sensor entries without a valid label name.
             let Some(name) = name_node.as_str().filter(|n| valid_label(n)) else {
                 continue;
             };
+            // Skip the group-level `INTERVAL` key because it is not a sensor.
             if name == "INTERVAL" {
                 continue;
             }
+            // Choice: prefer the group-level interval over a sensor-level fallback.
             let interval = group_interval.or_else(|| positive(node, "INTERVAL"));
             for (style, key) in [
                 (Presentation::Value, "TEXT"),
@@ -199,6 +240,7 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
                 (Presentation::History, "LINE_GRAPH"),
             ] {
                 let entry = &node[key];
+                // Reuse standard measure parsing, then replace content with the custom sensor.
                 if enabled(entry)
                     && let Some(mut item) =
                         import_measure(entry, screen, Metric::Cpu, style, interval)
@@ -215,6 +257,7 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
         }
     }
     skipped += remaining;
+    // Fail when enabled entries existed but nothing could be imported.
     if background.is_none() && items.is_empty() && skipped > 0 {
         return Err(tr!(NothingImported).into());
     }
@@ -228,6 +271,12 @@ fn convert(root: &Yaml, assets: &Path) -> Result<ImportedTheme, String> {
     })
 }
 
+/// Imports `static_images` entries into a background and optional image overlay layers.
+/// - `images`: YAML node holding the `static_images` mapping.
+/// - `directory`: base directory used to resolve relative image paths.
+/// - `screen`: target screen dimensions for placement and clipping.
+/// - `items`: destination list receiving non-background image layers.
+/// - `skipped`: counter incremented for each invalid or unclippable image entry.
 fn import_static_images(
     images: &Yaml,
     directory: &Path,
@@ -235,6 +284,7 @@ fn import_static_images(
     items: &mut Vec<Item>,
     skipped: &mut usize,
 ) -> Result<Option<Background>, String> {
+    // Return early when `static_images` is missing, not a mapping, or empty.
     let Some(images) = images.as_hash().filter(|images| !images.is_empty()) else {
         return Ok(None);
     };
@@ -244,11 +294,14 @@ fn import_static_images(
     let mut background: Option<Background> = None;
     let mut surface_entries: Vec<(Pixbuf, Rect, Option<String>)> = Vec::new();
     for (key, entry) in images {
+        // Count and skip entries whose image cannot be loaded or clipped on screen.
         let Some((image, rect)) = read_asset(entry, &root, screen) else {
             *skipped += 1;
             continue;
         };
+        // Keep the YAML key as a custom layer name only when it is a valid label.
         let name = key.as_str().map(str::to_owned).filter(|n| valid_label(n));
+        // Choice: promote the first full-screen image at `(0, 0)` as the theme background.
         if background.is_none()
             && rect.position.x == 0
             && rect.position.y == 0
@@ -257,10 +310,12 @@ fn import_static_images(
             let mut bg = Background::new(image, rect);
             bg.custom_name = name;
             background = Some(bg);
+        // Defer all other images to decide between background promotion and overlay layers.
         } else {
             surface_entries.push((image, rect, name));
         }
     }
+    // When a full-screen background was found, add every remaining image as an editable layer.
     if background.is_some() {
         for (image, rect, name) in surface_entries {
             let mut item = Item::from_layer(
@@ -278,16 +333,18 @@ fn import_static_images(
         }
         return Ok(background);
     }
+    // Return no background when no non-fullscreen images were loaded either.
     if surface_entries.is_empty() {
         return Ok(None);
     }
+    // Choice: promote a lone non-fullscreen static image to be the background.
     if surface_entries.len() == 1 {
         let (image, rect, name) = surface_entries.remove(0);
         let mut bg = Background::new(image, rect);
         bg.custom_name = name;
         return Ok(Some(bg));
     }
-    // Keep non-fullscreen static images as separate editable layers when no full background exists.
+    // Choice: keep non-fullscreen static images as separate editable layers when no full background exists.
     for (image, rect, name) in surface_entries {
         let mut item = Item::from_layer(
             Content::Image {
@@ -305,12 +362,18 @@ fn import_static_images(
     Ok(None)
 }
 
+/// Reads and scales a static image asset constrained inside `root` and clipped to `screen`.
+/// - `entry`: YAML mapping describing the image path, position, and optional size.
+/// - `root`: canonicalized theme directory used to prevent path traversal.
+/// - `screen`: target screen dimensions for clipping and max scale.
 fn read_asset(entry: &Yaml, root: &Path, screen: Size) -> Option<(Pixbuf, Rect)> {
     let file = root.join(entry["PATH"].as_str()?).canonicalize().ok()?;
+    // Reject paths outside `root` or pointing to non-regular files.
     if !file.starts_with(root) || !file.is_file() {
         return None;
     }
     let (_, native_width, native_height) = Pixbuf::file_info(&file)?;
+    // Choice: fall back to the image's native dimensions when `WIDTH`/`HEIGHT` are absent or non-positive.
     let width = positive(entry, "WIDTH").unwrap_or(native_width);
     let height = positive(entry, "HEIGHT").unwrap_or(native_height);
     let rect = Rect::new(
@@ -320,6 +383,7 @@ fn read_asset(entry: &Yaml, root: &Path, screen: Size) -> Option<(Pixbuf, Rect)>
         height,
     );
     clip(rect, screen)?;
+    // Choice: clamp decoded pixel size to `screen` bounds to avoid oversized allocations.
     let image = Pixbuf::from_file_at_scale(
         &file,
         width.min(screen.width),
@@ -330,6 +394,9 @@ fn read_asset(entry: &Yaml, root: &Path, screen: Size) -> Option<(Pixbuf, Rect)>
     Some((image, rect))
 }
 
+/// Converts a `static_text` YAML entry into a label layer `Item`.
+/// - `entry`: YAML mapping containing text, position, font, and color fields.
+/// - `screen`: target screen dimensions used to clip the label bounds.
 fn import_label(entry: &Yaml, screen: Size) -> Option<Item> {
     let text = entry["TEXT"]
         .as_str()?
@@ -338,9 +405,11 @@ fn import_label(entry: &Yaml, screen: Size) -> Option<Item> {
         .join(" ");
     let text: String = text
         .chars()
+        // Choice: strip control characters and Unicode noncharacters, and cap label length at 80 chars.
         .filter(|&ch| !ch.is_control() && !matches!(ch, '\u{fffe}' | '\u{ffff}'))
         .take(80)
         .collect();
+    // Skip labels that become empty after whitespace normalization and filtering.
     if text.trim().is_empty() {
         return None;
     }
@@ -362,6 +431,12 @@ fn import_label(entry: &Yaml, screen: Size) -> Option<Item> {
     ))
 }
 
+/// Converts a metric YAML entry into a styled `Item` for the given presentation.
+/// - `entry`: YAML mapping defining geometry, colors, and presentation-specific options.
+/// - `screen`: target screen dimensions for bounds calculation and clipping.
+/// - `metric`: metric kind associated with the imported item.
+/// - `presentation`: visual presentation style (`Value`, `Bar`, `Radial`, or `History`).
+/// - `interval`: optional refresh interval in seconds inherited from the metric group.
 fn import_measure(
     entry: &Yaml,
     screen: Size,
@@ -371,9 +446,11 @@ fn import_measure(
 ) -> Option<Item> {
     let font = font_size(entry);
     let rect = match presentation {
+        // Estimate text bounds from the metric's sample fitting string and font size.
         Presentation::Value => {
             text_rect(entry, screen, metric.fitting_text().chars().count(), font)?
         }
+        // Bars and history graphs require explicit positive dimensions clipped to screen.
         Presentation::Bar | Presentation::History => clip(
             Rect::new(
                 integer(entry, "X", 0),
@@ -383,8 +460,10 @@ fn import_measure(
             ),
             screen,
         )?,
+        // Radial gauges are centered on `(X, Y)` with radius constrained to fit on screen.
         Presentation::Radial => {
             let radius = positive(entry, "RADIUS")?;
+            // Choice: require radius of at least 2 px and no larger than half the shorter screen side.
             if radius < 2 || radius > screen.width.min(screen.height) / 2 {
                 return None;
             }
@@ -396,10 +475,13 @@ fn import_measure(
                 2 * radius,
                 2 * radius,
             );
+            // Keep the requested square bounds when fully inside the screen.
             if clip(rect, screen)? == rect {
                 rect
+            // Otherwise shrink the radius symmetrically around `(cx, cy)` to fit inside `screen`.
             } else {
                 let max_r = cx.min(screen.width - cx).min(cy).min(screen.height - cy);
+                // Reject gauges whose clamped radius is too small to render.
                 if max_r < 2 {
                     return None;
                 }
@@ -409,13 +491,18 @@ fn import_measure(
     };
     let min = number(&entry["MIN_VALUE"]).unwrap_or(0.0);
     let max = number(&entry["MAX_VALUE"]).unwrap_or_else(|| f64::from(metric.scale_max()));
+    // Only record a custom range when it is finite and strictly increasing.
     let range = (max > min && (max - min).is_finite()).then_some((min, max));
     let ink = match presentation {
+        // Text values read foreground ink from `FONT_COLOR`.
         Presentation::Value => "FONT_COLOR",
+        // History graphs read stroke color from `LINE_COLOR`.
         Presentation::History => "LINE_COLOR",
+        // Bars and radials read foreground ink from `BAR_COLOR`.
         _ => "BAR_COLOR",
     };
     let color = color(&entry[ink]).unwrap_or(DEFAULT_FOREGROUND);
+    // Choice: clamp history sample counts and stroke/font sizes to safe display limits.
     let history = (presentation == Presentation::History).then(|| HistoryStyle {
         length: integer(entry, "HISTORY_SIZE", 50).clamp(2, 10_000),
         autoscale: boolean(entry, "AUTOSCALE").unwrap_or(false),
@@ -433,6 +520,7 @@ fn import_measure(
             entry["MIN_SIZE"]
                 .as_i64()
                 .and_then(|v| i32::try_from(v).ok())
+                // Choice: accept `MIN_SIZE` values only within `0..=64`.
                 .filter(|&v| (0..=64).contains(&v))
         })
         .flatten();
@@ -444,14 +532,17 @@ fn import_measure(
         .then(|| font_path(entry, "AXIS_FONT"))
         .flatten();
     let radial = (presentation == Presentation::Radial).then(|| RadialStyle {
+        // Choice: clamp ring stroke width to half the gauge diameter (minimum 1 px).
         width: positive(entry, "WIDTH").map(|w| w.clamp(1, (rect.size.width / 2).max(1))),
         angle_start: integer(entry, "ANGLE_START", 0),
         angle_end: integer(entry, "ANGLE_END", 360),
+        // Choice: clamp segment separator angle to `0..=359` degrees.
         angle_sep: integer(entry, "ANGLE_SEP", 0).clamp(0, 359),
         angle_steps: positive(entry, "ANGLE_STEPS").unwrap_or(10),
         clockwise: boolean(entry, "CLOCKWISE").unwrap_or(true),
         bar_background: boolean(entry, "DRAW_BAR_BACKGROUND")
             .unwrap_or(false)
+            // Choice: default enabled bar background to black `[0, 0, 0]`.
             .then(|| self::color(&entry["BAR_BACKGROUND_COLOR"]).unwrap_or([0, 0, 0])),
         show_text: boolean(entry, "SHOW_TEXT").unwrap_or(false),
         font_color: self::color(&entry["FONT_COLOR"]),
@@ -464,6 +555,7 @@ fn import_measure(
     });
     let format = entry["FORMAT"]
         .as_str()
+        // Reject date/time format strings that fail validation.
         .filter(|value| crate::theme::valid_date_format(value))
         .map(str::to_owned);
     Some(Item::from_layer(
@@ -489,18 +581,25 @@ fn import_measure(
     ))
 }
 
+/// Parses a two-element YAML integer sequence clamped to `-500..=500`.
+/// - `node`: YAML sequence node expected to contain `[x, y]`.
 fn int_pair(node: &Yaml) -> Option<[i32; 2]> {
     let items = node.as_vec()?;
+    // Require exactly two coordinates.
     if items.len() != 2 {
         return None;
     }
+    // Choice: clamp offsets to `-500..=500` to keep text near the gauge.
     let x = i32::try_from(items[0].as_i64()?).ok()?.clamp(-500, 500);
     let y = i32::try_from(items[1].as_i64()?).ok()?.clamp(-500, 500);
     Some([x, y])
 }
 
+/// Parses a valid non-empty bounding box quad `[x1, y1, x2, y2]` from YAML.
+/// - `node`: YAML sequence node expected to contain four integer coordinates.
 fn int_quad(node: &Yaml) -> Option<[i32; 4]> {
     let items = node.as_vec()?;
+    // Require exactly four coordinates.
     if items.len() != 4 {
         return None;
     }
@@ -508,58 +607,85 @@ fn int_quad(node: &Yaml) -> Option<[i32; 4]> {
     let y1 = i32::try_from(items[1].as_i64()?).ok()?;
     let x2 = i32::try_from(items[2].as_i64()?).ok()?;
     let y2 = i32::try_from(items[3].as_i64()?).ok()?;
+    // Reject all-zero, negative-origin, and inverted or empty boxes.
     if [x1, y1, x2, y2] == [0, 0, 0, 0] || x1 < 0 || y1 < 0 || x2 <= x1 || y2 <= y1 {
         return None;
     }
     Some([x1, y1, x2, y2])
 }
 
+/// Resolves horizontal text alignment from `ALIGN` or the first character of `ANCHOR`.
+/// - `entry`: YAML mapping describing a text item.
 fn alignment(entry: &Yaml) -> TextAlign {
+    // Choice: prefer explicit `ALIGN` and otherwise infer from the horizontal `ANCHOR` letter.
     let alignment = entry["ALIGN"].as_str().unwrap_or_else(|| {
         match entry["ANCHOR"]
             .as_str()
             .and_then(|anchor| anchor.chars().next())
         {
+            // `'m'` denotes middle/center horizontal anchoring.
             Some('m') => "center",
+            // `'r'` denotes right horizontal anchoring.
             Some('r') => "right",
+            // Choice: default unrecognized or missing anchors to left alignment.
             _ => "left",
         }
     });
     TextAlign::from_name(alignment)
 }
 
+/// Resolves vertical text alignment from the `ANCHOR` field.
+/// - `entry`: YAML mapping describing a text item.
 fn vertical_alignment(entry: &Yaml) -> VerticalAlign {
     entry["ANCHOR"]
         .as_str()
+        // Choice: default missing `ANCHOR` values to `VerticalAlign::Middle`.
         .map_or(VerticalAlign::Middle, VerticalAlign::from_anchor)
 }
 
+/// Computes and clips the bounding rectangle for a text label or value metric.
+/// - `entry`: YAML mapping providing optional `WIDTH`, `HEIGHT`, `X`, `Y`, and `ANCHOR`.
+/// - `screen`: target screen dimensions used for anchor clamping and clipping.
+/// - `characters`: estimated character count used when `WIDTH` is omitted.
+/// - `font`: font size in pixels used to estimate missing width and height.
 fn text_rect(entry: &Yaml, screen: Size, characters: usize, font: i32) -> Option<Rect> {
     let width = positive(entry, "WIDTH");
     let height = positive(entry, "HEIGHT");
+    // Choice: approximate average glyph width as two-thirds of `font` plus 6 px padding.
     let measured = (font * characters as i32 * 2 / 3 + 6).max(1);
     let mut w = width.unwrap_or(measured);
+    // Choice: approximate single-line height as `1.2 * font`, at least `font + 2`.
     let mut h = height.unwrap_or_else(|| (font * 6 / 5).max(font + 2));
     let mut x = integer(entry, "X", 0);
     let mut y = integer(entry, "Y", 0);
+    // Apply anchor offsets only when width is auto-measured rather than explicitly fixed.
     if width.is_none() {
+        // Choice: default missing `ANCHOR` to top-left (`"lt"`).
         let mut anchor = entry["ANCHOR"].as_str().unwrap_or("lt").chars();
         let horizontal = anchor.next();
         let vertical = anchor.next();
+        // Clamp centered width symmetrically so the anchor stays centered on screen.
         if horizontal == Some('m') && x > 0 && x < screen.width {
             w = w.min(2 * x.min(screen.width - x)).max(1);
         }
+        // Clamp centered auto-height symmetrically to avoid crossing screen edges.
         if height.is_none() && vertical == Some('m') && y > 0 && y < screen.height {
             h = h.min(2 * y.min(screen.height - y)).max(1);
         }
         let dx = match horizontal {
+            // Shift left by half the width for middle-anchored text.
             Some('m') => w / 2,
+            // Shift left by full width for right-anchored text.
             Some('r') => w,
+            // Keep `x` unchanged for left-anchored or unknown values.
             _ => 0,
         };
         let dy = match vertical {
+            // Shift up by half the height for middle-anchored text.
             Some('m') => h / 2,
+            // Shift up by full height for bottom or baseline-anchored text.
             Some('b' | 's') => h,
+            // Keep `y` unchanged for top-anchored or unknown values.
             _ => 0,
         };
         x = x.saturating_sub(dx);
@@ -568,6 +694,9 @@ fn text_rect(entry: &Yaml, screen: Size, characters: usize, font: i32) -> Option
     clip(Rect::new(x, y, w, h), screen)
 }
 
+/// Clips `rect` to the visible screen bounds `[0..screen.width, 0..screen.height]`.
+/// - `rect`: candidate rectangle in screen coordinates.
+/// - `screen`: target screen dimensions defining the clipping region.
 fn clip(rect: Rect, screen: Size) -> Option<Rect> {
     let x = rect.position.x.max(0);
     let y = rect.position.y.max(0);
@@ -581,9 +710,14 @@ fn clip(rect: Rect, screen: Size) -> Option<Rect> {
         .y
         .saturating_add(rect.size.height)
         .min(screen.height);
+    // Return `None` when the clipped rectangle has no visible area.
     (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
 }
 
+/// Reads an `i32` field from a YAML mapping, returning `fallback` if missing or out of range.
+/// - `entry`: YAML mapping to query.
+/// - `key`: field name to look up.
+/// - `fallback`: default value used when the field is absent or invalid.
 fn integer(entry: &Yaml, key: &str, fallback: i32) -> i32 {
     entry[key]
         .as_i64()
@@ -591,43 +725,66 @@ fn integer(entry: &Yaml, key: &str, fallback: i32) -> i32 {
         .unwrap_or(fallback)
 }
 
+/// Reads a strictly positive `i32` field from a YAML mapping.
+/// - `entry`: YAML mapping to query.
+/// - `key`: field name to look up.
 fn positive(entry: &Yaml, key: &str) -> Option<i32> {
     let number = integer(entry, key, 0);
+    // Filter out zero and negative values.
     (number > 0).then_some(number)
 }
 
+/// Extracts a finite `f64` from a YAML float or integer node.
+/// - `value`: YAML node to convert.
 fn number(value: &Yaml) -> Option<f64> {
     value
         .as_f64()
         .or_else(|| value.as_i64().map(|n| n as f64))
+        // Reject `NaN` and infinite values.
         .filter(|n| n.is_finite())
 }
 
+/// Reads and clamps `FONT_SIZE` to `1..=128` pixels.
+/// - `entry`: YAML mapping describing a text or metric item.
 fn font_size(entry: &Yaml) -> i32 {
+    // Choice: default missing font size to 10 px and clamp to `1..=128`.
     integer(entry, "FONT_SIZE", 10).clamp(1, 128)
 }
 
+/// Reads a validated font path string from a YAML mapping.
+/// - `entry`: YAML mapping to query.
+/// - `key`: field name storing the font path.
 fn font_path(entry: &Yaml, key: &str) -> Option<String> {
     entry[key]
         .as_str()
+        // Reject paths that fail font path validation.
         .filter(|value| valid_font_path(value))
         .map(str::to_owned)
 }
 
+/// Parses a boolean field from a YAML bool or case-insensitive `"true"`/`"false"` string.
+/// - `entry`: YAML mapping to query.
+/// - `key`: field name to look up.
 fn boolean(entry: &Yaml, key: &str) -> Option<bool> {
     entry[key].as_bool().or_else(|| {
         let value = entry[key].as_str()?;
+        // Accept `"true"` regardless of ASCII casing.
         if value.eq_ignore_ascii_case("true") {
             Some(true)
+        // Accept `"false"` regardless of ASCII casing.
         } else if value.eq_ignore_ascii_case("false") {
             Some(false)
+        // Ignore any other string representation.
         } else {
             None
         }
     })
 }
 
+/// Reads `BACKGROUND_COLOR` unless a non-empty `BACKGROUND_IMAGE` overrides it.
+/// - `entry`: YAML mapping describing an item's background settings.
 fn background_color(entry: &Yaml) -> Option<Color> {
+    // Suppress solid background color when a background image path is configured.
     if entry["BACKGROUND_IMAGE"]
         .as_str()
         .is_some_and(|path| !path.is_empty())
@@ -637,11 +794,15 @@ fn background_color(entry: &Yaml) -> Option<Color> {
     color(&entry["BACKGROUND_COLOR"])
 }
 
+/// Parses an RGB `[u8; 3]` color from a comma-separated string or 3-element YAML array.
+/// - `yaml`: YAML node encoding the RGB triplet.
 fn color(yaml: &Yaml) -> Option<Color> {
+    // Support both `"r, g, b"` strings and `[r, g, b]` integer sequences.
     let components: Vec<_> = if let Some(text) = yaml.as_str() {
         text.split(',')
             .map(|value| value.trim().parse::<u8>().ok())
             .collect()
+    // Fall back to parsing a YAML sequence of byte-ranged integers.
     } else {
         yaml.as_vec()?
             .iter()
@@ -649,15 +810,22 @@ fn color(yaml: &Yaml) -> Option<Color> {
             .collect()
     };
     match components.as_slice() {
+        // Require exactly three valid `u8` color channels.
         [Some(r), Some(g), Some(b)] => Some([*r, *g, *b]),
+        // Reject malformed or out-of-range colors.
         _ => None,
     }
 }
 
+/// Returns whether a YAML entry has its `SHOW` flag set to `true`.
+/// - `entry`: YAML mapping to inspect.
 fn enabled(entry: &Yaml) -> bool {
+    // Choice: treat missing or invalid `SHOW` values as disabled.
     boolean(entry, "SHOW").unwrap_or(false)
 }
 
+/// Recursively counts mapping nodes under `node` that are marked enabled.
+/// - `node`: root YAML node to traverse.
 fn enabled_count(node: &Yaml) -> usize {
     node.as_hash().map_or(0, |entries| {
         usize::from(enabled(node)) + entries.values().map(enabled_count).sum::<usize>()
